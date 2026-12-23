@@ -46,12 +46,15 @@ function(generate_dds_from_idl IDL_DIR IDL_FILE)
 
     # DDS generation option
     set(GEN_OPTS "")
-    if (${IDL_FILE_DIR} STREQUAL "ros2")
-        string(APPEND GEN_OPTS "-typeros2")
+    set(EXTRA_INCLUDES -I "${IDL_DIR}")
+    if ("${IDL_FILE_DIR}" MATCHES "^ros2(/|$)")
+        list(APPEND GEN_OPTS "-typeros2")
+        list(APPEND EXTRA_INCLUDES -I "${IDL_DIR}/ros2")
     endif()
 
     execute_process(
-        COMMAND ${FASTDDSGEN} -I ${IDL_DIR} ${GEN_OPTS} -replace -d ${GENERATED_DIR}/${IDL_FILE_DIR} ${IDL_DIR}/${IDL_FILE}
+        COMMAND ${FASTDDSGEN} ${EXTRA_INCLUDES} ${GEN_OPTS} -replace -d ${GENERATED_DIR} ${IDL_FILE}
+        WORKING_DIRECTORY ${IDL_DIR}
         RESULT_VARIABLE GEN_RESULT
     )
 

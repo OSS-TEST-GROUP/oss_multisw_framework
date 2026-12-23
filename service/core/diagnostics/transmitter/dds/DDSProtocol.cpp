@@ -98,6 +98,12 @@ bool DDSProtocol::Initialize() {
     // Autoware partitions, measured 2026-08-12 on domain 42. They do not crash.
     // The failure lands on the READER, so this line protects other processes, not this one.
     // docs/sils/evidence/mmf-typeobject-2026-08-12.md
+    // load_profiles() FIRST: get_default_participant_qos() does not read the XML file itself --
+    // only create_participant() and friends call load_profiles() (Fast DDS 3.2.2,
+    // DomainParticipantFactory.cpp:158/306/472). Without it this returns the built-in default
+    // (SHM on). Measured on 151, 2026-11-21: OtaManager/diagnostics/viss-server showed
+    // dds.shm.* threads until this call was added.
+    factory->load_profiles();
     DomainParticipantQos pqos = factory->get_default_participant_qos();
     pqos.properties().properties().emplace_back("fastdds.type_propagation", "disabled");
     participant_ = factory->create_participant(mmf_domain, pqos, this, participant_mask);
@@ -281,8 +287,7 @@ bool DDSProtocol::SubscribeMessage(const std::string& name) {
         auto topic_info = discovered_topic_[name];
         if (!register_type_object(topic_info)) {
             LOG_ERROR("Failed to register a type object. topic=" << topic_info->topic_name << ", " << topic_info->topic_type);
-        }
-        if (!create_datareader(topic_info)) {
+        } else if (!create_datareader(topic_info)) {
             LOG_ERROR("Failed to create a datareader. topic=" << topic_info->topic_name);
         }
     }

@@ -32,9 +32,13 @@ bool DiagnosticAnalyzer::Initialize() {
         return true;
     }
 
-    data_manager_ = std::make_shared<DataManager>();
+    if (!data_manager_) {
+        data_manager_ = std::make_shared<DataManager>();
+    }
 
-    policy_manager_ = std::make_shared<PolicyManager>();
+    if (!policy_manager_) {
+        policy_manager_ = std::make_shared<PolicyManager>();
+    }
     if (!policy_manager_->Initialize()) {
         LOG_ERROR("Failed to initialize the PolicyManager.");
         return false;
@@ -96,7 +100,8 @@ std::vector<std::shared_ptr<DiagInfo>> DiagnosticAnalyzer::Analyze(std::shared_p
     for (auto& policy_rule : diag_policy->GetRules()) {
         bool evaluation_result = EvaluatePolicyRuleConditions(policy_rule.conditions, policy_rule.condition_operator);
         if (evaluation_result) {
-            auto info = std::make_shared<DiagInfo>(diag_policy->GetDiagCode(), diag_policy->GetDiagName(), policy_rule.status, policy_rule.message);
+            auto info = std::make_shared<DiagInfo>(diag_policy->GetDiagCode(), diag_policy->GetDiagName(), policy_rule.status,
+                                                   condition_evaluator_->FormatMessage(policy_rule.message));
 
             // 원본 메시지 데이터 설정
             // 조건에서 메시지 이름 추출 (예: "LifecycleDiagReport.field_name" -> "LifecycleDiagReport")

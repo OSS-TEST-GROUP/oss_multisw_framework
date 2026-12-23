@@ -1,25 +1,25 @@
 #!/bin/bash
-# Container entrypoint for runtime-mmf-sils-vecu (SiLS vECU Phase 1 PoC).
+# Container entrypoint for runtime-mmf-sils-vecu (Single vehicle_interface vECU).
 #
-# Unlike core_entrypoint.sh, this container's whole lifetime IS the probe
-# process -- no supervised multi-service fan-out. `exec` replaces this shell
-# with the binary as PID 1 so `docker stop` delivers SIGTERM directly to it,
-# which viss_probe_main.cc already handles (drains its wall-clock loop and
-# runs the same participant/topic/publisher cleanup order as dds_transport.cpp).
+# Runs /oss/bin/vehicle_interface as PID 1 via `exec` so `docker stop` delivers
+# SIGTERM directly for clean FastDDS participant/publisher/subscriber teardown.
 #
-# All behavior is env-var driven (see viss_probe_main.cc GetEnvOr calls) --
-# VISS_DDS_DOMAIN_ID in particular MUST match the run's SUT domain (architecture
-# v3 Final §3.4/§18-B); it is intentionally NOT defaulted here so a missing
-# `-e VISS_DDS_DOMAIN_ID=...` at `docker run` time is caught by the probe's own
-# "not set, using default domain 0" log line rather than silently masked.
+# Key environment variables consumed by vehicle_interface:
+#   - SILS_BACKEND         : inprocess | morai | carla | canonical (default: inprocess)
+#   - SILS_DOMAIN_ID       : DDS domain ID (fallback: DDS_DOMAIN_ID -> ROS_DOMAIN_ID -> 0)
+#   - SILS_CLOCK_MODE      : wall | lockstep
+#   - SILS_PERIOD_MS       : loop period in ms (default: 500; e.g. 20 for 50Hz)
 
 set -u
 
 export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-/oss/lib}"
 
-if [ ! -x /oss/bin/sils_vecu_viss_probe ]; then
-    echo "[sils_vecu_entrypoint] FATAL: /oss/bin/sils_vecu_viss_probe missing" >&2
+TARGET_BIN="${VECU_BIN:-/oss/bin/vehicle_interface}"
+
+if [ ! -x "${TARGET_BIN}" ]; then
+    echo "[sils_vecu_entrypoint] FATAL: executable vECU binary not found: ${TARGET_BIN}" >&2
     exit 1
 fi
 
-exec /oss/bin/sils_vecu_viss_probe
+echo "[sils_vecu_entrypoint] Starting ${TARGET_BIN} (SILS_BACKEND=${SILS_BACKEND:-inprocess})..."
+exec "${TARGET_BIN}" "$@"

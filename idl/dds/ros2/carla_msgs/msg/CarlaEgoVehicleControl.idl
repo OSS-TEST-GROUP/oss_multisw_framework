@@ -1,0 +1,21 @@
+#ifndef __carla_msgs__msg__CarlaEgoVehicleControl__idl__
+#define __carla_msgs__msg__CarlaEgoVehicleControl__idl__
+
+#include "std_msgs/msg/Header.idl"
+
+module carla_msgs {
+  module msg {
+    struct CarlaEgoVehicleControl {
+      std_msgs::msg::Header header;
+      float throttle;
+      float steer;
+      float brake;
+      boolean hand_brake;
+      boolean reverse;
+      int32 gear;
+      boolean manual_gear_shift;
+    };
+  };
+};
+
+#endif

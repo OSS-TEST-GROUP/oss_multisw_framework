@@ -1,9 +1,14 @@
 # SiLS–MORAI Simulator 연동 아키텍처 검토
 
 > 대상: `oss_multisw_framework` SiLS와 MORAI 차량 시뮬레이터 연동  
-> 작성일: 2026-07-14  
-> 문서 성격: 연동 사전 검토 및 단계별 구현 권고  
+> 최초 작성일: 2026-07-14 · **현행화: 2026-11-16 (`vehicle_interface` 내장 `MoraiBackend` 반영)**  
+> 문서 성격: 연동 사전 검토(센서·동기화·운용 포함) 및 현행 제어/상태 경로 안내  
 > 범위: 차량 제어/상태, 센서, 시간 동기화, 시나리오 자동화, 네트워크, 시험·운영
+
+> **[2026-11-16 아키텍처 전환 반영 — 차량 제어/상태(P0) 경로]**  
+> 본 검토의 차량 제어/상태 연동(`P0`)과 K-Autoware 어댑터(`MoraiContractAdapter`)는 더 이상 별도 외부 프로세스나 `sils_vecu_vehicle_probe`로 구현하지 않습니다.  
+> 현재 [`vehicle_interface`](../../service/sils/examples/vehicle-interface/README.md) 단일 vECU 바이너리가 `AutowareFastDdsAdapter` + `VehicleInterfaceCore` + [`MoraiBackend`](../../service/sils/vecu/src/backends/morai_backend.hpp) (`SILS_BACKEND=morai`)를 내장하여 MORAI의 `rt/ctrl_cmd` · `rt/lamps` · `rt/Ego_topic` 와 직접 FastDDS로 통신(단위 변환 `deg↔rad`, `km/h↔m/s` 포함)합니다.  
+> 아래 §3.5(카메라·라이다·레이더 등 센서 갭), §5(시간 동기화/Sync Mode 한계), §11(공급사 확인 질문), §12(리스크/게이트)는 MORAI 전체 폐루프·센서 연동 기준선으로 계속 유효합니다.
 
 ---
 

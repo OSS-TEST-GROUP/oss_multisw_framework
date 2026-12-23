@@ -3,6 +3,8 @@
 > 대상: `ghcr.io/oss-test-group/autoware-partition:adsw-{control,decision,perception}`
 > 작성 2026-08-11 · 근거는 전부 **이미지 안에서 직접 읽은 것**이다 (재현 명령은 각 항 말미)
 > 배경: [`evidence/autoware-return-path-2026-08-11.md`](evidence/autoware-return-path-2026-08-11.md) §7~§10
+>
+> ⚠ **현황 (2026-08-12 → 2026-11-16 갱신)**: 자체 구현한 [`localization_initialize_shim.py`](../../tools/sils/ss2/localization_initialize_shim.py)로 `/localization/initialize` 서비스 서버를 우회해 SS_v2 자율주행 실측까지 완료([`evidence/ss2-autoware-driving-2026-08-12.md`](evidence/ss2-autoware-driving-2026-08-12.md))했으며, 2026-11에는 당시 별도 노드로 띄우던 `aw_vehicle_status_bridge`가 **단일 [`vehicle_interface`](../../service/sils/examples/vehicle-interface/README.md) vECU (`AutowareFastDdsAdapter`) 내부로 통합**되었다. 본 문서는 상류 벤더 이미지의 정식 개선 요청 근거로 유지된다.
 
 요청은 **한 건**이고, 그 한 건이 막고 있는 것은 **SS_v2 시나리오 기반 폐루프 하나**다.
 그 밖의 것은 우리가 이미 해결했거나 스스로 해결할 수 있다 — 아래 §3 에 명시한다.
@@ -113,8 +115,8 @@ docker run --rm --entrypoint bash ghcr.io/oss-test-group/autoware-partition:adsw
 
 | 한때 벤더 요청 후보였던 것 | 현재 |
 |---|---|
-| `/vehicle/status/*` 발행자가 없다 | ✅ `aw_vehicle_status_bridge` |
-| `/localization/*` 발행자가 없다 | ✅ `aw_localization_bridge` |
+| `/vehicle/status/*` 발행자가 없다 | ✅ **`vehicle_interface` 내장 `AutowareFastDdsAdapter`** *(과거 별도 `aw_vehicle_status_bridge` 통합 완료)* |
+| `/localization/*` 발행자가 없다 | ✅ `aw_localization_bridge` *(SS_v2/`adapters/ss2` 연동용 유지)* |
 | `map → base_link` TF 를 아무도 방송 안 한다 | ✅ 같은 노드가 같은 샘플에서 방송 |
 | `/initialpose3d` 를 수동으로 찍어야 한다 | ✅ **2026-08-11 자동화.** 같은 노드가 1 Hz 로 발행 (§4) |
 | tier4 external API 미기동 | ✅ 저희가 별도 기동 |

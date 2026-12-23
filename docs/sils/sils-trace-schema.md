@@ -9,15 +9,10 @@
 > Machine-readable source of truth: [`config/sils/trace-schema/v1.json`](../../config/sils/trace-schema/v1.json).
 > This document is its human companion.
 >
-> **Scope note (updated 2026-07, S4):** the MORAI/AWSIM bus-coupling probe
-> (`sils_vecu_vehicle_probe` / the plant-coupling examples, Option 2) emits its own events
-> (`channelmap_start`, `channel_bound`, `state_received`, `target_received`,
-> `control_published`) plus the lockstep fixtures (`ego_source_*`, `control_source_*`).
-> As of **S4 these ARE registered in v1** (producer `vecu` / `sim_fixture`), and
-> `evaluate.py` judges a bus-coupled run via `analyze_vehicle` (closed-loop + well-formed
-> commands) alongside `analyze_lockstep` and the per-channel `analyze_staging`. See
-> [sils-morai-plant-adapter-design.md](sils-morai-plant-adapter-design.md) §5.3. The event
-> tables below still center the VISS request model; the schema JSON is authoritative.
+> **Scope & 2026-11 Build Note:**
+> - **Legacy/VISS conformance path**: `sils_vecu_viss_probe` / `sils_vecu_vehicle_probe` and bus fixtures (`sils_ego_source.cc`, `sils_control_source.cc`, `viss_responder_main.cc`, `viss_verify_main.cc`, `vehicle_verify_main.cc`) emit the JSONL events registered in `v1.json` (`run_start`, `channelmap_start`, `state_received`, `control_published`, etc.). As of `2026-11`, these legacy tools are opt-in via `-DSILS_BUILD_LEGACY_TOOLS=ON`.
+> - **Active `vehicle_interface` path**: the unified production binary (`vehicle_interface`) directly runs `AutowareFastDdsAdapter` + `VehicleInterfaceCore` + `IPlantBackend` (`inprocess`/`morai`/`carla`/`canonical`) and is verified by [`service/sils/examples/vehicle-interface/test/run_tests.sh`](../../service/sils/examples/vehicle-interface/test/run_tests.sh) (112 checks PASS).
+> - See [sils-morai-plant-adapter-design.md](sils-morai-plant-adapter-design.md) and [sils-vehicle-interface-autoware.md](sils-vehicle-interface-autoware.md) for details; the schema JSON (`v1.json`) remains authoritative for JSONL conformance tooling.
 
 ## Format
 

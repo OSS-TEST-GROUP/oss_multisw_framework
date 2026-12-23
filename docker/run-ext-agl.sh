@@ -208,18 +208,25 @@ fi
 
 docker run -d --name oss-mmf-ext-agl \
   --restart unless-stopped \
+  --log-opt max-size=50m --log-opt max-file=5 \
   --privileged --network host \
   --cap-add NET_RAW --cap-add NET_ADMIN \
   --group-add "$DOCKER_GID" \
   -v /dev/shm:/dev/shm \
   -v "/run/user/${HMI_RUNTIME_UID}:/run/user/1000" \
   -v /var/run/docker.sock:/var/run/docker.sock \
+  -v /var/lib/oss-workload:/var/lib/oss-workload \
+  -v "$(dirname "$MMF_DOMAIN_ENV_FILE")":/mmf-config:ro \
   "${SVC_MOUNT[@]}" \
   "${X86_MOUNT[@]}" \
   -e ROS_DOMAIN_ID="$ROS_DOMAIN" \
   -e DDS_DOMAIN_ID="$DDS_DOMAIN" \
   -e MMF_DDS_DOMAIN_ID="$DDS_DOMAIN" \
+  -e OSS_WORKLOAD_MODE \
   "$IMAGE"
+# ↑ /mmf-config/domain.env 의 OSS_WORKLOAD_MODE 는 런처 Settings 가 고른 워크로드 모드(k3s|docker)다 — adsw_manager 가
+#   매 주기 읽는다. 없으면 OSS_WORKLOAD_MODE(셸에 있을 때만 넘긴다) > 목록 항목 > docker.
+#   /var/lib/oss-workload 는 k3s Pod 와 주고받는 잠금 디렉토리다 (agl-service-list.yaml 의 hmi_launcher).
 
 echo "[run-ext-agl] done — oss-mmf-ext-agl 시작됨 (adsw_manager + ota_client 내장)."
 echo "               로그: docker logs -f oss-mmf-ext-agl"

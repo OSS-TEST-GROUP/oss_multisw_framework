@@ -29,6 +29,7 @@ RUN apt-get install -y --no-install-recommends \
     libprotobuf-c1 \
     grpc-proto \
     libcurl4 \
+    ca-certificates \
     nlohmann-json3-dev \
     cpp \
     && rm -rf /var/lib/apt/lists/*
@@ -42,6 +43,48 @@ RUN groupadd -r -g 1000 ossuser \
 COPY docker/build_environment/fastdds-profile.xml /oss/fastdds-profile.xml
 ENV FASTDDS_DEFAULT_PROFILES_FILE=/oss/fastdds-profile.xml
 ENV FASTDDS_LOG_LEVEL=Error
+
+###################################################################################
+# Vehicle k3s / argocd-agent 설치 번들 (OTA pull 형 — docs/guide/ota-pull-argocd-agent.md)
+#   ext 이미지가 이 번들을 담고, 기동 시 install-k3s-bundle.sh 가 호스트 /opt/mmf/k3s/ 로
+#   복사한다. 실행은 운영자가 호스트에서 한다(oss-vehicle-setup.sh).
+#   /bundle      ext-ros2 용 — k3s 바이너리 포함 (Ubuntu 보드는 k3s 를 따로 받을 경로가 없다)
+#   /bundle-agl  ext-agl 용  — 스크립트만 (AGL 은 Yocto 이미지의 k3s 를 쓴다)
+###################################################################################
+FROM ubuntu:22.04 AS vehicle-k3s-bundle
+
+ARG TARGETARCH
+# 차량 클러스터(server 223 · agent 63)와 같은 버전. 바꾸면 sha256 두 개도 같이 바꾼다.
+ARG K3S_VERSION=v1.28.7+k3s1
+
+RUN sed -i 's|http://archive.ubuntu.com|http://mirror.kakao.com|g' /etc/apt/sources.list \
+    && apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY deploy/vehicle-k3s/oss-vehicle-setup.sh scripts/k3s-node-setup.sh /bundle/
+COPY deploy/vehicle-k3s/argocd-agent/argocd-agent-vehicle.yaml /bundle/argocd-agent/
+RUN chmod 0755 /bundle/*.sh && cp -a /bundle /bundle-agl
+
+# k3s 바이너리 + 같은 태그의 공식 install.sh (유닛 생성용 — INSTALL_K3S_SKIP_DOWNLOAD 로 쓴다)
+RUN case "${TARGETARCH}" in \
+        aarch64|arm64) asset=k3s-arm64; sum=62ce6af90553bc7c6e474cb2b3dffa4b0a24f8f4e78181abe86f1a12d276c586 ;; \
+        x86_64|amd64)  asset=k3s;       sum=205f4b4fbe024d9e4cfb03ff633dc7644dee0efd978ead8d1d4db366c9702041 ;; \
+        *) echo "unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1 ;; \
+    esac \
+    && ver=$(echo "${K3S_VERSION}" | sed 's/+/%2B/') \
+    && mkdir -p /bundle/k3s \
+    && curl -fsSL -o /bundle/k3s/k3s "https://github.com/k3s-io/k3s/releases/download/${ver}/${asset}" \
+    && echo "${sum}  /bundle/k3s/k3s" | sha256sum --strict --check \
+    && curl -fsSL -o /bundle/k3s/install.sh "https://raw.githubusercontent.com/k3s-io/k3s/${ver}/install.sh" \
+    && echo "5f785120f00ef4b0aba205161232d2a04b6e7a75332cae7059fcc1f517340777  /bundle/k3s/install.sh" \
+        | sha256sum --strict --check \
+    && chmod 0755 /bundle/k3s/k3s && echo "${K3S_VERSION}" > /bundle/k3s/VERSION
+
+# VERSION = 번들 내용 해시 — 호스트에 같은 번들이 있으면 install-k3s-bundle.sh 가 건너뛴다
+RUN for d in /bundle /bundle-agl; do \
+        h=$(cd "$d" && find . -type f ! -name VERSION | sort | xargs sha256sum | sha256sum | cut -c1-12); \
+        echo "vehicle-k3s-${h}" > "$d/VERSION"; \
+    done
 
 ###################################################################################
 # Core - x86_64
@@ -68,7 +111,8 @@ WORKDIR /oss
 USER ossuser
 
 RUN cp -rpa /tmp/lib/*.so* /oss/lib/ \
-    && rm -rf /tmp/lib
+    && rm -rf /tmp/lib \
+    && rm -f /oss/bin/vehicle_interface /oss/bin/sils_*
 
 RUN sed -e "s#./#/oss/bin/#g" -i /oss/bin/config/config_middleware.yaml \
     && chmod +x /oss/entrypoint.sh
@@ -110,7 +154,8 @@ WORKDIR /oss
 USER ossuser
 
 RUN cp -rpa /tmp/lib/*.so* /oss/lib/ \
-    && rm -rf /tmp/lib
+    && rm -rf /tmp/lib \
+    && rm -f /oss/bin/vehicle_interface /oss/bin/sils_*
 
 RUN sed -e "s#./#/oss/bin/#g" -i /oss/bin/config/config_middleware.yaml \
     && chmod +x /oss/entrypoint.sh
@@ -136,20 +181,18 @@ ENTRYPOINT ["/oss/entrypoint.sh"]
 FROM runtime-mmf-core-${TARGETARCH} AS runtime-mmf-core
 
 ###################################################################################
-# SiLS vECU (Phase 1 vertical-slice PoC) - x86_64
+# SiLS vECU (Single vehicle_interface vECU) - x86_64
 #
-# BUILD_SILS builds under the same output tree as core (service/CMakeLists.txt
-# adds sils/ unconditionally, outside the BUILD_EXTENSION switch -- see
-# docs/sils/sils-virtual-ecu-architecture-v3.md §18-C), so this stage mirrors
-# runtime-mmf-core-${TARGETARCH} but ships only the two sils_vecu_* binaries
-# and a single-process entrypoint instead of the full core service fan-out.
+# BUILD_SILS builds under output/<arch>/${BUILD_TYPE}/core (service/CMakeLists.txt
+# adds sils/ when BUILD_SILS=TRUE). This stage builds a dedicated standalone vECU
+# container shipping only the single `vehicle_interface` binary, runtime libs,
+# and sils_vecu_entrypoint.sh instead of the full MMF core service fan-out.
 ###################################################################################
 FROM runtime AS runtime-mmf-sils-vecu-x86_64
 
 ARG BUILD_TYPE=Release
 
-COPY --chown=ossuser:ossuser output/x86_64/${BUILD_TYPE}/core/bin/sils_vecu_viss_probe /oss/bin/sils_vecu_viss_probe
-COPY --chown=ossuser:ossuser output/x86_64/${BUILD_TYPE}/core/bin/sils_vecu_viss_verify /oss/bin/sils_vecu_viss_verify
+COPY --chown=ossuser:ossuser output/x86_64/${BUILD_TYPE}/core/bin/vehicle_interface /oss/bin/vehicle_interface
 COPY --chown=ossuser:ossuser output/x86_64/lib /oss/lib
 COPY --chown=ossuser:ossuser output/x86_64/${BUILD_TYPE}/core/lib /tmp/lib
 COPY --chown=ossuser:ossuser docker/entrypoint/sils_vecu_entrypoint.sh /oss/entrypoint.sh
@@ -158,21 +201,21 @@ WORKDIR /oss
 USER ossuser
 
 RUN cp -rpa /tmp/lib/*.so* /oss/lib/ \
-    && rm -rf /tmp/lib
+    && rm -rf /tmp/lib \
+    && chmod +x /oss/entrypoint.sh
 
 ENV LD_LIBRARY_PATH=/oss/lib
 
 ENTRYPOINT ["/oss/entrypoint.sh"]
 
 ###################################################################################
-# SiLS vECU (Phase 1 vertical-slice PoC) - aarch64
+# SiLS vECU (Single vehicle_interface vECU) - aarch64
 ###################################################################################
 FROM runtime AS runtime-mmf-sils-vecu-aarch64
 
 ARG BUILD_TYPE=Release
 
-COPY --chown=ossuser:ossuser output/aarch64/${BUILD_TYPE}/core/bin/sils_vecu_viss_probe /oss/bin/sils_vecu_viss_probe
-COPY --chown=ossuser:ossuser output/aarch64/${BUILD_TYPE}/core/bin/sils_vecu_viss_verify /oss/bin/sils_vecu_viss_verify
+COPY --chown=ossuser:ossuser output/aarch64/${BUILD_TYPE}/core/bin/vehicle_interface /oss/bin/vehicle_interface
 COPY --chown=ossuser:ossuser output/aarch64/lib /oss/lib
 COPY --chown=ossuser:ossuser output/aarch64/${BUILD_TYPE}/core/lib /tmp/lib
 COPY --chown=ossuser:ossuser docker/entrypoint/sils_vecu_entrypoint.sh /oss/entrypoint.sh
@@ -181,7 +224,8 @@ WORKDIR /oss
 USER ossuser
 
 RUN cp -rpa /tmp/lib/*.so* /oss/lib/ \
-    && rm -rf /tmp/lib
+    && rm -rf /tmp/lib \
+    && chmod +x /oss/entrypoint.sh
 
 ENV LD_LIBRARY_PATH=/oss/lib
 
@@ -191,61 +235,6 @@ ENTRYPOINT ["/oss/entrypoint.sh"]
 # SiLS vECU - Multi-arch selector
 ###################################################################################
 FROM runtime-mmf-sils-vecu-${TARGETARCH} AS runtime-mmf-sils-vecu
-
-###################################################################################
-# brake-ecu 예제 vECU - x86_64
-#
-# runtime-mmf-sils-vecu 와 완전히 같은 형태다. 유일한 차이는 실행 바이너리가
-# 기본 probe(sils_vecu_viss_probe) 대신 개발자 ECU(brake_ecu)이고, entrypoint 가
-# 그 바이너리를 exec 한다는 것. brake_ecu 는 BUILD_SILS + SILS_BUILD_EXAMPLES(기본
-# ON)로 core/bin 에 함께 빌드된다(service/sils/examples/brake-ecu). plant/behavior
-# 만 커스텀이고 wire 는 내장 VISS 라 DDS 계약은 기본 probe 와 동일하다.
-###################################################################################
-FROM runtime AS runtime-mmf-brake-ecu-x86_64
-
-ARG BUILD_TYPE=Release
-
-COPY --chown=ossuser:ossuser output/x86_64/${BUILD_TYPE}/core/bin/brake_ecu /oss/bin/brake_ecu
-COPY --chown=ossuser:ossuser output/x86_64/lib /oss/lib
-COPY --chown=ossuser:ossuser output/x86_64/${BUILD_TYPE}/core/lib /tmp/lib
-COPY --chown=ossuser:ossuser service/sils/examples/brake-ecu/entrypoint.sh /oss/entrypoint.sh
-
-WORKDIR /oss
-USER ossuser
-
-RUN cp -rpa /tmp/lib/*.so* /oss/lib/ \
-    && rm -rf /tmp/lib
-
-ENV LD_LIBRARY_PATH=/oss/lib
-
-ENTRYPOINT ["/oss/entrypoint.sh"]
-
-###################################################################################
-# brake-ecu 예제 vECU - aarch64
-###################################################################################
-FROM runtime AS runtime-mmf-brake-ecu-aarch64
-
-ARG BUILD_TYPE=Release
-
-COPY --chown=ossuser:ossuser output/aarch64/${BUILD_TYPE}/core/bin/brake_ecu /oss/bin/brake_ecu
-COPY --chown=ossuser:ossuser output/aarch64/lib /oss/lib
-COPY --chown=ossuser:ossuser output/aarch64/${BUILD_TYPE}/core/lib /tmp/lib
-COPY --chown=ossuser:ossuser service/sils/examples/brake-ecu/entrypoint.sh /oss/entrypoint.sh
-
-WORKDIR /oss
-USER ossuser
-
-RUN cp -rpa /tmp/lib/*.so* /oss/lib/ \
-    && rm -rf /tmp/lib
-
-ENV LD_LIBRARY_PATH=/oss/lib
-
-ENTRYPOINT ["/oss/entrypoint.sh"]
-
-###################################################################################
-# brake-ecu - Multi-arch selector
-###################################################################################
-FROM runtime-mmf-brake-ecu-${TARGETARCH} AS runtime-mmf-brake-ecu
 
 ###################################################################################
 # ROS-mmf base (formerly Dockerfile.ros)
@@ -275,6 +264,23 @@ RUN apt-get update \
         build-essential cmake \
         docker.io \
     && rm -rf /var/lib/apt/lists/*
+
+# (e) adsw_manager 의 k3s 경로(ContainerType::K3S)는 kubectl 을 셸로 부른다 — 호스트 k3s 에서
+#     ArgoCD 가 배포한 Deployment 의 상태를 읽는다(lfc_monitor 관찰용). 서버(v1.28.7+k3s1)와 같은
+#     마이너로 고정하고 sha256 을 검증한다. 호스트의 k3s 바이너리를 kubectl 이름으로 마운트하는
+#     방법은 쓰지 않는다 — 첫 실행마다 ~200MB 를 컨테이너 안에 풀어 놓는다(151 실측 2026-10-25).
+#     kubeconfig 는 이미지에 넣지 않고 런타임에 마운트한다(adsw 네임스페이스 읽기 전용 계정).
+ARG TARGETARCH
+ARG KUBECTL_VERSION=v1.28.7
+RUN case "${TARGETARCH}" in \
+        aarch64|arm64) k8s_arch=arm64; sum=13d547495bdea49b223fe06bffb6d2bef96436634847f759107655aa80fc990e ;; \
+        x86_64|amd64)  k8s_arch=amd64; sum=aff42d3167685e4d8e86fda0ad9c6ce6ec6c047bc24d608041d54717a18192ba ;; \
+        *) echo "unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1 ;; \
+    esac \
+    && curl -L -s -o /usr/local/bin/kubectl \
+        "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${k8s_arch}/kubectl" \
+    && echo "${sum}  /usr/local/bin/kubectl" | sha256sum --strict --check \
+    && chmod 0755 /usr/local/bin/kubectl
 
 # ROS 2 humble apt source (signed deb).
 RUN curl -L -s -o /tmp/ros2-apt-source.deb \
@@ -338,6 +344,15 @@ FROM ros-mmf-base AS runtime-mmf-ext-ros2-x86_64
 ARG BUILD_TYPE=Release
 
 COPY --chown=ossuser:ossuser docker/entrypoint/ros2_entrypoint.sh /oss/entrypoint.sh
+# rosbridge spin 스레드가 죽으면 프로세스를 끝내 엔트리포인트가 재기동하게 한다(sitecustomize.py 헤더).
+COPY --chown=ossuser:ossuser docker/entrypoint/rosbridge_guard/ /oss/rosbridge_guard/
+# 도메인 파일 기본값 — 이미지 안 /mmf-config-host/domain.env 를 쓴다. 바꿔서 유지해야 하는 보드만
+# docker-compose-domain-host.override.yaml 로 호스트 /opt/mmf/config 를 같은 경로에 붙인다.
+# /mmf-config/domain.env 는 빈 호스트 디렉토리가 붙었을 때의 예비 사본(select-domain-file.sh).
+# ossuser 소유여야 domain_agent 가 임시파일→rename 으로 바로 쓸 수 있다.
+COPY --chown=ossuser:ossuser docker/entrypoint/select-domain-file.sh /oss/select-domain-file.sh
+COPY --chown=ossuser:ossuser docker/compose/domain.env.example /mmf-config-host/domain.env
+COPY --chown=ossuser:ossuser docker/compose/domain.env.example /mmf-config/domain.env
 # 호스트 설치용 자산 — 기동 시 install-domain-apply.sh 가 docker.sock 으로 호스트에
 # 복사한다. 이미지에만 두면 도메인 반영이 재플래싱까지 미뤄지고, 151(Ubuntu)은
 # Yocto 범위 밖이라 아예 배포 경로가 없다. 근거는 install-domain-apply.sh 헤더 참조.
@@ -345,19 +360,32 @@ COPY --chown=ossuser:ossuser docker/entrypoint/install-domain-apply.sh /oss/inst
 COPY --chown=ossuser:ossuser docker/oss-domain-apply.sh /oss/host-install/oss-domain-apply.sh
 COPY --chown=ossuser:ossuser docker/systemd/oss-domain-apply.service /oss/host-install/oss-domain-apply.service
 COPY --chown=ossuser:ossuser docker/systemd/oss-domain-apply.path /oss/host-install/oss-domain-apply.path
-RUN chmod +x /oss/install-domain-apply.sh
+# OTA pull 형 차량 설치 번들 — 기동 시 install-k3s-bundle.sh 가 호스트 /opt/mmf/k3s 로 복사한다
+COPY --chown=ossuser:ossuser docker/entrypoint/install-k3s-bundle.sh /oss/install-k3s-bundle.sh
+COPY --from=vehicle-k3s-bundle /bundle /oss/host-install/k3s
+# 호스트 설정 디렉토리(/config·도메인 override·/var/lib/oss-workload) 준비 — 근거는 스크립트 헤더
+COPY --chown=ossuser:ossuser docker/entrypoint/install-host-dirs.sh /oss/install-host-dirs.sh
+RUN chmod +x /oss/install-domain-apply.sh /oss/install-k3s-bundle.sh /oss/install-host-dirs.sh \
+    && chown ossuser:ossuser /mmf-config /mmf-config-host
 COPY --chown=ossuser:ossuser output/x86_64/${BUILD_TYPE}/extension/ros2/bin /oss/bin
+# ota_client 는 cwd(/oss) 기준 config/ota_client_config.json 을 읽는다(main.cc).
+# CMake 는 이 파일을 extension/ros2/config/ 로 설치하는데 위 COPY 는 bin 만 가져오므로,
+# 빠뜨리면 Initialize 가 실패해 **OTA Client 등록 자체가 일어나지 않는다**(실측 2026-10-20).
+COPY --chown=ossuser:ossuser output/x86_64/${BUILD_TYPE}/extension/ros2/config /oss/config
 COPY --chown=ossuser:ossuser output/x86_64/lib /oss/lib
 # adsw autoware 서비스 목록(SSOT) 을 소스에서 직접 baked — output 재컴파일 없이도
 # 이미지의 saved-service-list.yaml 이 항상 소스와 일치하게 한다.
 COPY --chown=ossuser:ossuser service/extension/ros2/adsw_manager/config/saved-service-list.yaml /oss/bin/config/saved-service-list.yaml
+# k3s 보드(KUBECONFIG 지정)의 /config 가 비었을 때 install-host-dirs.sh 가 채우는 기본 목록
+COPY --chown=ossuser:ossuser service/extension/ros2/adsw_manager/config/saved-service-list.k3s.yaml /oss/bin/config/saved-service-list.k3s.yaml
 
 # Generate unique machin_id
 RUN if [ ! -s /etc/machine-id ]; then \
     echo "$(cat /proc/sys/kernel/random/uuid | tr -d '-')" > /etc/machine-id; \
     fi
 
-RUN chmod +x /oss/entrypoint.sh
+RUN chmod +x /oss/entrypoint.sh \
+    && rm -f /oss/bin/vehicle_interface /oss/bin/sils_*
 
 WORKDIR /oss
 USER ossuser
@@ -375,6 +403,15 @@ FROM ros-mmf-base AS runtime-mmf-ext-ros2-aarch64
 ARG BUILD_TYPE=Release
 
 COPY --chown=ossuser:ossuser docker/entrypoint/ros2_entrypoint.sh /oss/entrypoint.sh
+# rosbridge spin 스레드가 죽으면 프로세스를 끝내 엔트리포인트가 재기동하게 한다(sitecustomize.py 헤더).
+COPY --chown=ossuser:ossuser docker/entrypoint/rosbridge_guard/ /oss/rosbridge_guard/
+# 도메인 파일 기본값 — 이미지 안 /mmf-config-host/domain.env 를 쓴다. 바꿔서 유지해야 하는 보드만
+# docker-compose-domain-host.override.yaml 로 호스트 /opt/mmf/config 를 같은 경로에 붙인다.
+# /mmf-config/domain.env 는 빈 호스트 디렉토리가 붙었을 때의 예비 사본(select-domain-file.sh).
+# ossuser 소유여야 domain_agent 가 임시파일→rename 으로 바로 쓸 수 있다.
+COPY --chown=ossuser:ossuser docker/entrypoint/select-domain-file.sh /oss/select-domain-file.sh
+COPY --chown=ossuser:ossuser docker/compose/domain.env.example /mmf-config-host/domain.env
+COPY --chown=ossuser:ossuser docker/compose/domain.env.example /mmf-config/domain.env
 # 호스트 설치용 자산 — 기동 시 install-domain-apply.sh 가 docker.sock 으로 호스트에
 # 복사한다. 이미지에만 두면 도메인 반영이 재플래싱까지 미뤄지고, 151(Ubuntu)은
 # Yocto 범위 밖이라 아예 배포 경로가 없다. 근거는 install-domain-apply.sh 헤더 참조.
@@ -382,18 +419,31 @@ COPY --chown=ossuser:ossuser docker/entrypoint/install-domain-apply.sh /oss/inst
 COPY --chown=ossuser:ossuser docker/oss-domain-apply.sh /oss/host-install/oss-domain-apply.sh
 COPY --chown=ossuser:ossuser docker/systemd/oss-domain-apply.service /oss/host-install/oss-domain-apply.service
 COPY --chown=ossuser:ossuser docker/systemd/oss-domain-apply.path /oss/host-install/oss-domain-apply.path
-RUN chmod +x /oss/install-domain-apply.sh
+# OTA pull 형 차량 설치 번들 — 기동 시 install-k3s-bundle.sh 가 호스트 /opt/mmf/k3s 로 복사한다
+COPY --chown=ossuser:ossuser docker/entrypoint/install-k3s-bundle.sh /oss/install-k3s-bundle.sh
+COPY --from=vehicle-k3s-bundle /bundle /oss/host-install/k3s
+# 호스트 설정 디렉토리(/config·도메인 override·/var/lib/oss-workload) 준비 — 근거는 스크립트 헤더
+COPY --chown=ossuser:ossuser docker/entrypoint/install-host-dirs.sh /oss/install-host-dirs.sh
+RUN chmod +x /oss/install-domain-apply.sh /oss/install-k3s-bundle.sh /oss/install-host-dirs.sh \
+    && chown ossuser:ossuser /mmf-config /mmf-config-host
 COPY --chown=ossuser:ossuser output/aarch64/${BUILD_TYPE}/extension/ros2/bin /oss/bin
+# ota_client 는 cwd(/oss) 기준 config/ota_client_config.json 을 읽는다(main.cc).
+# CMake 는 이 파일을 extension/ros2/config/ 로 설치하는데 위 COPY 는 bin 만 가져오므로,
+# 빠뜨리면 Initialize 가 실패해 **OTA Client 등록 자체가 일어나지 않는다**(실측 2026-10-20).
+COPY --chown=ossuser:ossuser output/aarch64/${BUILD_TYPE}/extension/ros2/config /oss/config
 COPY --chown=ossuser:ossuser output/aarch64/lib /oss/lib
 # adsw autoware 서비스 목록(SSOT) 을 소스에서 직접 baked (x86 스테이지 주석 참조)
 COPY --chown=ossuser:ossuser service/extension/ros2/adsw_manager/config/saved-service-list.yaml /oss/bin/config/saved-service-list.yaml
+# k3s 보드(KUBECONFIG 지정)의 /config 가 비었을 때 install-host-dirs.sh 가 채우는 기본 목록
+COPY --chown=ossuser:ossuser service/extension/ros2/adsw_manager/config/saved-service-list.k3s.yaml /oss/bin/config/saved-service-list.k3s.yaml
 
 # Generate unique machin_id
 RUN if [ ! -s /etc/machine-id ]; then \
     echo "$(cat /proc/sys/kernel/random/uuid | tr -d '-')" > /etc/machine-id; \
     fi
 
-RUN chmod +x /oss/entrypoint.sh
+RUN chmod +x /oss/entrypoint.sh \
+    && rm -f /oss/bin/vehicle_interface /oss/bin/sils_*
 
 WORKDIR /oss
 USER ossuser
@@ -427,7 +477,10 @@ COPY --chown=ossuser:ossuser docker/entrypoint/install-domain-apply.sh /oss/inst
 COPY --chown=ossuser:ossuser docker/oss-domain-apply.sh /oss/host-install/oss-domain-apply.sh
 COPY --chown=ossuser:ossuser docker/systemd/oss-domain-apply.service /oss/host-install/oss-domain-apply.service
 COPY --chown=ossuser:ossuser docker/systemd/oss-domain-apply.path /oss/host-install/oss-domain-apply.path
-RUN chmod +x /oss/install-domain-apply.sh
+# OTA pull 형 차량 설치 번들 — 기동 시 install-k3s-bundle.sh 가 호스트 /opt/mmf/k3s 로 복사한다
+COPY --chown=ossuser:ossuser docker/entrypoint/install-k3s-bundle.sh /oss/install-k3s-bundle.sh
+COPY --from=vehicle-k3s-bundle /bundle-agl /oss/host-install/k3s
+RUN chmod +x /oss/install-domain-apply.sh /oss/install-k3s-bundle.sh
 COPY --chown=ossuser:ossuser output/x86_64/${BUILD_TYPE}/extension/agl/bin /oss/bin
 COPY --chown=ossuser:ossuser output/x86_64/lib /oss/lib
 
@@ -440,7 +493,8 @@ RUN if [ ! -s /etc/machine-id ]; then \
     echo "$(cat /proc/sys/kernel/random/uuid | tr -d '-')" > /etc/machine-id; \
     fi
 
-RUN chmod +x /oss/entrypoint.sh
+RUN chmod +x /oss/entrypoint.sh \
+    && rm -f /oss/bin/vehicle_interface /oss/bin/sils_*
 
 WORKDIR /oss
 USER ossuser
@@ -468,7 +522,10 @@ COPY --chown=ossuser:ossuser docker/entrypoint/install-domain-apply.sh /oss/inst
 COPY --chown=ossuser:ossuser docker/oss-domain-apply.sh /oss/host-install/oss-domain-apply.sh
 COPY --chown=ossuser:ossuser docker/systemd/oss-domain-apply.service /oss/host-install/oss-domain-apply.service
 COPY --chown=ossuser:ossuser docker/systemd/oss-domain-apply.path /oss/host-install/oss-domain-apply.path
-RUN chmod +x /oss/install-domain-apply.sh
+# OTA pull 형 차량 설치 번들 — 기동 시 install-k3s-bundle.sh 가 호스트 /opt/mmf/k3s 로 복사한다
+COPY --chown=ossuser:ossuser docker/entrypoint/install-k3s-bundle.sh /oss/install-k3s-bundle.sh
+COPY --from=vehicle-k3s-bundle /bundle-agl /oss/host-install/k3s
+RUN chmod +x /oss/install-domain-apply.sh /oss/install-k3s-bundle.sh
 COPY --chown=ossuser:ossuser output/aarch64/${BUILD_TYPE}/extension/agl/bin /oss/bin
 COPY --chown=ossuser:ossuser output/aarch64/lib /oss/lib
 
@@ -477,7 +534,8 @@ RUN if [ ! -s /etc/machine-id ]; then \
     echo "$(cat /proc/sys/kernel/random/uuid | tr -d '-')" > /etc/machine-id; \
     fi
 
-RUN chmod +x /oss/entrypoint.sh
+RUN chmod +x /oss/entrypoint.sh \
+    && rm -f /oss/bin/vehicle_interface /oss/bin/sils_*
 
 WORKDIR /oss
 USER ossuser

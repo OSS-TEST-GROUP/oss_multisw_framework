@@ -185,6 +185,12 @@ add_executable( ADSWContainerControllerTest ContinerControllerTest.cpp
                 ../service/Container.cpp
 )
 
+# k3s 우선 · docker 대체 (ContainerController::ReconcileFallback)
+add_executable( ADSWContainerFallbackTest ContainerFallbackTest.cpp
+                ../control/ContainerController.cpp
+                ../service/Container.cpp
+)
+
 add_executable( ADSWContainerHealthMonitorTest ContainerHealthMonitorTest.cpp
                 ../monitor/ContainerHealthMonitor.cpp
                 ../service/Container.cpp
@@ -275,8 +281,16 @@ gtest_discover_tests ( ADSWUpdateServiceListEndpointTest )
 gtest_discover_tests ( ADSWConcreteEndpointIntegrationTest )
 gtest_discover_tests ( ADSWContainerTest )
 gtest_discover_tests ( ADSWContainerControllerTest )
+gtest_discover_tests ( ADSWContainerFallbackTest )
 gtest_discover_tests ( ADSWContainerHealthMonitorTest )
 gtest_discover_tests ( ADSWContainerDockerIntegrationTest )
+# ContainerDockerComposeTest opens the relative path "docker/docker-compose.test.yaml".
+# ctest runs from this binary dir, so stage the file here (and next to the installed
+# binary). Without it `docker compose -f` fails and the 4 IT01x tests fail.
+configure_file ( docker/docker-compose.test.yaml
+                 ${CMAKE_CURRENT_BINARY_DIR}/docker/docker-compose.test.yaml COPYONLY )
+install ( FILES docker/docker-compose.test.yaml
+          DESTINATION bin/unittest/adsw_manager/docker )
 gtest_discover_tests ( ADSWROS2NodeControllerTest )
 gtest_discover_tests ( ADSWROS2LifecycleControllerTest )
 #gtest_discover_tests ( ADSWROSServiceControllerTest )
@@ -303,6 +317,7 @@ install ( TARGETS
           ADSWConcreteEndpointIntegrationTest
           ADSWContainerTest
           ADSWContainerControllerTest
+          ADSWContainerFallbackTest
           ADSWContainerHealthMonitorTest
           ADSWContainerDockerIntegrationTest
           ADSWROS2NodeControllerTest

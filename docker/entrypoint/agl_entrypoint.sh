@@ -17,6 +17,9 @@ echo "[agl_entrypoint] arch=$(uname -m)  ADSW_CONFIG=$ADSW_CONFIG"
 # 도메인 변경 반영은 호스트에서 돌아야 하고, 이미지에만 담으면 재플래싱까지 미뤄진다.
 # 자세한 근거는 install-domain-apply.sh 헤더 참조.
 [ -x /oss/install-domain-apply.sh ] && /oss/install-domain-apply.sh /oss/host-install || true
+# 차량 k3s/argocd-agent 설치 번들을 호스트 /opt/mmf/k3s 로 복사 (실행은 운영자가 호스트에서).
+# 자세한 근거는 install-k3s-bundle.sh 헤더 참조.
+[ -x /oss/install-k3s-bundle.sh ] && /oss/install-k3s-bundle.sh /oss/host-install/k3s || true
 
 /oss/bin/agl_ota_client &
 

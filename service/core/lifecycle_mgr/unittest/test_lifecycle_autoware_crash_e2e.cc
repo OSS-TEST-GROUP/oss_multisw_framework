@@ -66,6 +66,10 @@ public:
     static pid_t adsw_pid_;
     static bool node_started_ok_;
     static bool node_crashed_ok_;
+    // `ros2 node list` output at the moment the crash was observed. TC002
+    // asserts on this snapshot: ALWAYS recovery restarts the container shortly
+    // after, so a fresh query in the test body races it and sees the node back.
+    static std::string node_list_at_crash_;
     static bool notify_published_ok_;
     static bool notify_received_ok_;
 
@@ -172,6 +176,7 @@ public:
             setenv("LD_LIBRARY_PATH", ld_path.c_str(), 1);
             setenv("FASTDDS_DEFAULT_PROFILES_FILE", fastdds_profile.c_str(), 1);
             setenv("ROS_DOMAIN_ID", domain_str.c_str(), 1);
+            E2EApplyChildRuntimeEnv();
             execl(MmfLfBin().c_str(), "lifecycle_mgr", nullptr);
             _exit(127);
         }
@@ -183,6 +188,7 @@ public:
             setenv("LD_LIBRARY_PATH", ld_path.c_str(), 1);
             setenv("FASTDDS_DEFAULT_PROFILES_FILE", fastdds_profile.c_str(), 1);
             setenv("ROS_DOMAIN_ID", domain_str.c_str(), 1);
+            E2EApplyChildRuntimeEnv();
             execl(MmfAdswBin().c_str(), "adsw_manager", nullptr);
             _exit(127);
         }
@@ -211,6 +217,7 @@ public:
                 std::string("docker exec ") + AUTOWARE_CONTAINER + " bash -c "
                 "'source /opt/ros/humble/setup.bash 2>/dev/null && ros2 node list 2>/dev/null'"
                 " 2>/dev/null");
+            node_list_at_crash_ = out;
             return out.find("/logger_usage_demo") == std::string::npos;
         }, 15);
 
@@ -272,6 +279,7 @@ pid_t L3AutowareCrashE2ETest::lifecycle_pid_ = -1;
 pid_t L3AutowareCrashE2ETest::adsw_pid_ = -1;
 bool L3AutowareCrashE2ETest::node_started_ok_ = false;
 bool L3AutowareCrashE2ETest::node_crashed_ok_ = false;
+std::string L3AutowareCrashE2ETest::node_list_at_crash_;
 bool L3AutowareCrashE2ETest::notify_published_ok_ = false;
 bool L3AutowareCrashE2ETest::notify_received_ok_ = false;
 
@@ -289,10 +297,9 @@ TEST_F(L3AutowareCrashE2ETest, TC002_NodeCrashDetected) {
         << "docker stop was executed but /logger_usage_demo did not disappear "
         << "within 15s. Container might not have stopped or docker exec is still returning stale output.";
 
-    // Double-check: node should be gone from ros2 node list
-    std::string out = ExecShell(
-        std::string("docker exec ") + AUTOWARE_CONTAINER + " bash -c "
-        "'source /opt/ros/humble/setup.bash 2>/dev/null && ros2 node list 2>/dev/null'");
+    // Double-check on the snapshot taken when the crash was observed (see
+    // node_list_at_crash_) — re-querying now would race ALWAYS recovery.
+    const std::string& out = node_list_at_crash_;
     EXPECT_EQ(out.find("/logger_usage_demo"), std::string::npos)
         << "/logger_usage_demo should be gone from ros2 node list, got: " << out;
 }

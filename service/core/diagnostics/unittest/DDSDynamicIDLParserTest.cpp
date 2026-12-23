@@ -526,7 +526,46 @@ TEST_F(DDSDynamicIDLParserTest, ErrorRecovery_TC001_after_failures) {
     
     // Should work normally after recovery
     auto recovered_types = parser->ParseAll();
-    // Should get valid results now
+}
+
+TEST_F(DDSDynamicIDLParserTest, Parse_FailedBuilder_Coverage) {
+    std::string temp_dir = "/tmp/test_broken_idl";
+    std::filesystem::create_directories(temp_dir);
+    std::string broken_idl_path = temp_dir + "/BrokenType.idl";
+    {
+        std::ofstream ofs(broken_idl_path);
+        ofs << "struct BrokenType {\n";
+        ofs << "    NonExistentType member;\n";
+        ofs << "};\n";
+    }
+
+    DDSDynamicIDLParser local_parser;
+    EXPECT_TRUE(local_parser.Initialize(temp_dir));
+    auto res = local_parser.Parse("BrokenType.idl");
+    EXPECT_TRUE(res.empty());
+
+    std::filesystem::remove_all(temp_dir);
+}
+
+TEST_F(DDSDynamicIDLParserTest, ParseAll_NonIdlFiles_And_Subdirs_Coverage) {
+    std::string temp_dir = "/tmp/test_idl_mixed";
+    std::filesystem::create_directories(temp_dir + "/subdir");
+    {
+        std::ofstream ofs(temp_dir + "/sample.txt");
+        ofs << "not an idl file";
+    }
+    {
+        std::ofstream ofs(temp_dir + "/subdir/sample.doc");
+        ofs << "doc";
+    }
+    std::filesystem::copy_file(idl_directory + "/DataTypeTestSimple.idl", temp_dir + "/DataTypeTestSimple.idl", std::filesystem::copy_options::overwrite_existing);
+
+    DDSDynamicIDLParser local_parser;
+    EXPECT_TRUE(local_parser.Initialize(temp_dir));
+    auto res = local_parser.ParseAll();
+    EXPECT_GE(res.size(), 1);
+
+    std::filesystem::remove_all(temp_dir);
 }
 
 // ==================== END ADDITIONAL COVERAGE TESTS ====================

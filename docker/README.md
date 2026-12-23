@@ -167,15 +167,22 @@ docker run -it --rm \
 
 ```bash
 # 프로젝트 루트(oss_multisw_framework/)에서 실행
-# 기본값: Release 빌드, x86_64 + aarch64 모두 빌드, registry.obigo.com에 push
+# 먼저 두 아키의 소스를 Release 로 빌드한다 — 스크립트는 컴파일하지 않고 output/ 산출물을 넣는다
+./build.sh --release                                          # x86_64  core + ROS2 확장
+./build.sh --release --set-extension-platform=AGL             # x86_64  AGL 확장 (기본 빌드에 없음)
+./build.sh --release --aarch64 --set-extension-platform=ROS2  # aarch64 core + ROS2 확장
+./build.sh --release --aarch64 --set-extension-platform=AGL   # aarch64 AGL 확장
 
+# 기본값: Release, x86_64 + aarch64 이미지, registry.obigo.com에 push
 BUILD_TYPE=Release ./docker/build_multiarch.sh
 ```
+
+산출물이 없거나 소스보다 오래되면 스크립트가 이미지를 만들기 전에 멈추고 필요한 빌드 명령을 알려 줍니다.
 
 이 스크립트는 다음을 자동으로 수행합니다:
 - `mmf-buildx` buildx 빌더 생성/재사용
 - x86_64(linux/amd64)와 aarch64(linux/arm64) 각각 빌드
-- `core`, `ext-ros2`, `ext-agl` 총 3개 타깃 × 2 아키텍처 = 6개 이미지 빌드
+- 기본 `core`, `ext-ros2`, `ext-agl` 3개 타깃(총 6개 이미지) 빌드 (옵션 `--core-only`, `--ext-ros2-only`, `--ext-agl-only`, `--sils-vecu-only`, 또는 `INCLUDE_SILS_VECU=1`로 SiLS vECU 단독 이미지 포함 가능)
 - `registry.obigo.com/oss/oss-mmf-<target>:latest-amd64/arm64` 각각 push
 - 멀티아키 매니페스트 `:latest` 조립
 
@@ -235,15 +242,17 @@ docker rm ${CONTAINER_ID}
   - FastDDS 프로파일 / `FASTDDS_LOG_LEVEL=Error` 사전 설정
 
 > **⚠️ 주의**: `Dockerfile.rel`은 직접 빌드를 하지 않습니다.  
-> `core` / `ext-agl` / `ext-ros2` 단계는 `output/<arch>/${BUILD_TYPE}/...`의 산출물이 **빌드 컨텍스트(프로젝트 루트)에 이미 존재**해야 `COPY`가 성공합니다.  
+> `core` / `ext-agl` / `ext-ros2` / `sils-vecu` 단계는 `output/<arch>/${BUILD_TYPE}/...`의 산출물이 **빌드 컨텍스트(프로젝트 루트)에 이미 존재**해야 `COPY`가 성공합니다.  
 > **이미지를 빌드하기 전에 반드시 소스를 먼저 빌드하세요.**
+>
+> **이미지 분리 정책 (2026-11)**: `runtime-mmf-core`와 `runtime-mmf-ext-*` 이미지에서는 SiLS vECU 바이너리가 제외되며, SiLS vECU는 `vehicle_interface` 단일 바이너리만 포함하는 **`runtime-mmf-sils-vecu`** 이미지로 독립 패키징됩니다.
 
 ### 타깃(Stage) 목록
 
 | 타깃 (stage) | 아키 | 산출물 위치 | ENTRYPOINT |
 |---|---|---|---|
-| `runtime-mmf-core-x86_64` | x86_64 | `output/x86_64/.../core/bin` | `/oss/entrypoint.sh` (core_entrypoint.sh) |
-| `runtime-mmf-core-aarch64` | aarch64 | `output/aarch64/.../core/bin` | `/oss/entrypoint.sh` (core_entrypoint.sh) |
+| `runtime-mmf-core-x86_64` | x86_64 | `output/x86_64/.../core/bin` *(SiLS 바이너리 제외)* | `/oss/entrypoint.sh` (core_entrypoint.sh) |
+| `runtime-mmf-core-aarch64` | aarch64 | `output/aarch64/.../core/bin` *(SiLS 바이너리 제외)* | `/oss/entrypoint.sh` (core_entrypoint.sh) |
 | **`runtime-mmf-core`** | 자동 (`${TARGETARCH}`) | — | (위와 동일) |
 | `ros-mmf-base` *(공유 base)* | 자동 | ROS 2 Humble + rosbridge_server + tier4_autoware_msgs + mmf_interfaces | — (실행 안 함) |
 | `runtime-mmf-ext-ros2-x86_64` | x86_64 | `.../extension/ros2/bin` + `ros-mmf-base` | `/oss/entrypoint.sh` (ros2_entrypoint.sh) |
@@ -252,6 +261,9 @@ docker rm ${CONTAINER_ID}
 | `runtime-mmf-ext-agl-x86_64` | x86_64 | `.../extension/agl/bin` | `/oss/entrypoint.sh` (agl_entrypoint.sh) |
 | `runtime-mmf-ext-agl-aarch64` | aarch64 | 동일 | 동일 |
 | **`runtime-mmf-ext-agl`** | 자동 selector | — | — |
+| `runtime-mmf-sils-vecu-x86_64` | x86_64 | `.../core/bin/vehicle_interface` + `core/lib` | `/oss/entrypoint.sh` (sils_vecu_entrypoint.sh) |
+| `runtime-mmf-sils-vecu-aarch64` | aarch64 | 동일 (aarch64) | 동일 |
+| **`runtime-mmf-sils-vecu`** | 자동 selector | **단일 vECU 전용 독립 이미지** | `/oss/entrypoint.sh` |
 
 ### `ros-mmf-base` 단계가 하는 일
 
@@ -280,9 +292,15 @@ BUILD_TYPE=Release ./docker/build_local.sh
 
 # ext-ros2 이미지만 빌드
 ./docker/build_local.sh --ext-ros2-only
+
+# SiLS vECU 단독 이미지만 빌드 (사전 ./build.sh --release --build-sils 필요)
+BUILD_TYPE=Release ./docker/build_local.sh --sils-vecu-only
+
+# core + ext-ros2 + sils-vecu 모두 빌드
+BUILD_TYPE=Release INCLUDE_SILS_VECU=1 ./docker/build_local.sh
 ```
 
-빌드 결과: `oss-mmf-core:local`, `oss-mmf-ext-ros2:local` 이미지가 로컬에 생성됩니다.
+빌드 결과: `oss-mmf-core:local`, `oss-mmf-ext-ros2:local`, *(옵션)* `oss-mmf-sils-vecu:local` 이미지가 로컬에 생성됩니다.
 
 #### 방법 B: docker buildx 직접 사용
 
@@ -321,6 +339,17 @@ docker buildx build \
   --load \
   -t oss-mmf-ext-agl:local \
   .
+
+# SiLS vECU 단독 이미지 (x86_64, Release — vehicle_interface 단일 바이너리)
+docker buildx build \
+  -f docker/Dockerfile.rel \
+  --target runtime-mmf-sils-vecu \
+  --build-arg BUILD_TYPE=Release \
+  --build-arg TARGETARCH=x86_64 \
+  --platform=linux/amd64 \
+  --load \
+  -t oss-mmf-sils-vecu:local \
+  .
 ```
 
 > **`TARGETARCH` 주의**: `Dockerfile.rel`의 스테이지명은 Docker 표준(`amd64`/`arm64`)이 아닌  
@@ -336,6 +365,7 @@ docker buildx build \
 | 릴리즈용 바이너리 만들기 (멀티아키, CI) | `Dockerfile.multi` / `build_multiarch.sh` |
 | 로컬 x86_64 런타임 이미지 빠르게 만들기 | `build_local.sh` |
 | 운영/배포용 가벼운 이미지 패키징 (core / ext-ros2 / ext-agl) | `Dockerfile.rel` |
+| SiLS 단일 vECU 컨테이너 패키징 (`vehicle_interface`) | `Dockerfile.rel --target runtime-mmf-sils-vecu` (`--sils-vecu-only`) |
 | OTA 통합 검증의 DDS↔WS 브릿지 | `Dockerfile.rel --target runtime-mmf-ext-ros2` |
 
 ---

@@ -24,7 +24,7 @@ namespace lifecycle_manager {
 
 class StateManager : public ManagerBase {
   public:
-    StateManager(LifecycleManager& lifecycle);
+    explicit StateManager(LifecycleManager& lifecycle);
     ~StateManager() override= default;
     bool Start();
     void Stop();

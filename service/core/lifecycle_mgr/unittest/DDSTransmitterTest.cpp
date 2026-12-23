@@ -603,6 +603,7 @@ TEST_F(DdsDomainIdTest, GarbageEnvFallsBackToZero) {
     EXPECT_EQ(ins->GetDomain()->get_domain_id(), 0u);
 }
 
+
 int main(int argc, char** argv) {
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();

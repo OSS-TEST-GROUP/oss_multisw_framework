@@ -1,0 +1,16 @@
+{
+  "server": {
+    "url": "http://127.0.0.1:8080",
+    "username": "admin",
+    "password": "password",
+    "token": "",
+    "tls_verify": false,
+    "connect_timeout_sec": 10,
+    "request_timeout_sec": 30
+  },
+  "vehicle_info_enabled": false,
+  "lifecycle_enabled": true,
+  "battery_threshold_percent": 20.0,
+  "lifecycle_timeout_sec": 5,
+  "viss_timeout_sec": 3
+}

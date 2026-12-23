@@ -149,7 +149,7 @@ TEST_F(ContainerControllerTest, StartDocker_FallsBackToRun) {
     ctl->PushRc({1, 0});   // docker start 실패 → docker run 성공
     EXPECT_TRUE(ctl->StartContainer("d1"));
     ASSERT_EQ(ctl->run_cmds.size(), 2u);
-    EXPECT_EQ(ctl->run_cmds[1], "docker run -d --init --name d1 d1-image");
+    EXPECT_EQ(ctl->run_cmds[1], "docker run -d --init --log-opt max-size=50m --log-opt max-file=5 --name d1 d1-image");
 }
 
 TEST_F(ContainerControllerTest, StartDocker_RunKeepsExtraAndCommandArgOrder) {
@@ -163,7 +163,7 @@ TEST_F(ContainerControllerTest, StartDocker_RunKeepsExtraAndCommandArgOrder) {
     ASSERT_EQ(ctl->run_cmds.size(), 2u);
     // extra_args 는 이미지 앞, command_args 는 이미지 뒤여야 한다.
     EXPECT_EQ(ctl->run_cmds[1],
-              "docker run -d --init --name d1 --network host -e FOO=1 "
+              "docker run -d --init --log-opt max-size=50m --log-opt max-file=5 --name d1 --network host -e FOO=1 "
               "d1-image /opt/app/run.sh --role sils");
 }
 

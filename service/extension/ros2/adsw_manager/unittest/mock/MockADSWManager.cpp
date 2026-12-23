@@ -84,14 +84,21 @@ namespace adsw_manager {
         shared_instance_ = instance;
     }
 
-    // F013 phantom-publisher guard — permissive no-op stubs for unit tests so
-    // endpoints don't drop their own injected samples. Real prefix-pinning logic
-    // lives in ADSWManager.cpp (exercised by integration tests).
+    // F013 phantom-publisher guard stubs.
+    // SetKnownLifecyclePublisher is a no-op (prefix-pinning not needed in tests).
+    // IsKnownLifecyclePublisher is non-virtual so it cannot be intercepted via
+    // MOCK_METHOD / ON_CALL when called through ADSWManager*.
+    // Instead, the stub reads s_is_known_lifecycle_publisher:
+    //   • true  (default) — permissive, guard never fires, all existing tests pass.
+    //   • false           — guard fires; set by guard-fires coverage tests, then
+    //                       restored to true in TearDown().
+    bool s_is_known_lifecycle_publisher = true;
+
     void ADSWManager::SetKnownLifecyclePublisher(
             const eprosima::fastdds::dds::InstanceHandle_t&) {}
     bool ADSWManager::IsKnownLifecyclePublisher(
             const eprosima::fastdds::dds::InstanceHandle_t&) {
-        return true;
+        return s_is_known_lifecycle_publisher;
     }
 
 } // namespace adsw_manager

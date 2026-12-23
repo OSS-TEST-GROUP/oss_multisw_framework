@@ -23,6 +23,10 @@ using ::testing::_;
 using ::testing::Return;
 using ::testing::AnyNumber;
 
+using NiceMockServer     = ::testing::NiceMock<MockOtamServerService>;
+using NiceMockVehicle    = ::testing::NiceMock<MockOtamVehicleService>;
+using NiceMockDiagnostic = ::testing::NiceMock<MockOtamDiagnosticService>;
+
 // F006: Integration test fixture — one shared ActorService for the suite
 class OtaManagerIntegrationFixture : public ::testing::Test {
 protected:
@@ -30,9 +34,9 @@ protected:
         actor_service_ = std::make_unique<OtamActorService>();
         actor_service_->Initialize();
 
-        mock_server_  = new MockOtamServerService();
-        mock_vehicle_ = new MockOtamVehicleService();
-        mock_diag_    = new MockOtamDiagnosticService();
+        mock_server_  = new NiceMockServer();
+        mock_vehicle_ = new NiceMockVehicle();
+        mock_diag_    = new NiceMockDiagnostic();
 
         actor_service_->SetOtamServerService(mock_server_);
         actor_service_->SetOtamVehicleService(mock_vehicle_);
@@ -54,6 +58,17 @@ protected:
         ::testing::Mock::VerifyAndClearExpectations(mock_vehicle_);
         ::testing::Mock::VerifyAndClearExpectations(mock_diag_);
         EXPECT_CALL(*mock_diag_, PublishOtaMgrInfo(_, _)).Times(AnyNumber());
+        ON_CALL(*mock_server_, IsLifecycleEnabled()).WillByDefault(Return(true));
+        ON_CALL(*mock_server_, GetBatteryThresholdPercent()).WillByDefault(Return(20.0));
+        ON_CALL(*mock_server_, GetLifecycleTimeoutSec()).WillByDefault(Return(0));
+        ON_CALL(*mock_server_, GetVissTimeoutSec()).WillByDefault(Return(0));
+    }
+
+    void TearDown() override {
+        actor_service_->WaitForNotifyThreadsForTest();
+        ::testing::Mock::VerifyAndClearExpectations(mock_server_);
+        ::testing::Mock::VerifyAndClearExpectations(mock_vehicle_);
+        ::testing::Mock::VerifyAndClearExpectations(mock_diag_);
     }
 
     int32_t TriggerUpdateRequest(const std::string& app_name, int32_t msg_id) {
@@ -77,21 +92,21 @@ protected:
     }
 
     static std::unique_ptr<OtamActorService>  actor_service_;
-    static MockOtamServerService*   mock_server_;
-    static MockOtamVehicleService*  mock_vehicle_;
-    static MockOtamDiagnosticService* mock_diag_;
+    static NiceMockServer*     mock_server_;
+    static NiceMockVehicle*    mock_vehicle_;
+    static NiceMockDiagnostic* mock_diag_;
     static int32_t suite_request_id_;
 };
 
 std::unique_ptr<OtamActorService> OtaManagerIntegrationFixture::actor_service_;
-MockOtamServerService*   OtaManagerIntegrationFixture::mock_server_   = nullptr;
-MockOtamVehicleService*  OtaManagerIntegrationFixture::mock_vehicle_  = nullptr;
-MockOtamDiagnosticService* OtaManagerIntegrationFixture::mock_diag_  = nullptr;
-int32_t OtaManagerIntegrationFixture::suite_request_id_ = 2000;
+NiceMockServer*     OtaManagerIntegrationFixture::mock_server_   = nullptr;
+NiceMockVehicle*    OtaManagerIntegrationFixture::mock_vehicle_  = nullptr;
+NiceMockDiagnostic* OtaManagerIntegrationFixture::mock_diag_     = nullptr;
+int32_t OtaManagerIntegrationFixture::suite_request_id_ = 1000;
 
 // ========== F007 TC2: Full OTA success flow with vehicle_info_enabled=true ==========
-// OnAppUpdateRequested → SendServiceModeRequest → OnSetServiceModeResponseReceived(SUCCESS)
-// → RequestVehicleInfo x2 → OnVehicleInfoReceived x2 (acc) → RunOtaUpdate
+// OnAppUpdateRequested → RequestVehicleInfo x3 → OnVehicleInfoReceived x3 (acc)
+// → SendServiceModeRequest → OnSetServiceModeResponseReceived(SUCCESS) → RunOtaUpdate
 TEST_F(OtaManagerIntegrationFixture, TC2_FullOtaFlow_VehicleConditionMet_ACC) {
     EXPECT_CALL(*mock_server_, IsVehicleInfoEnabled()).WillRepeatedly(Return(true));
     EXPECT_CALL(*mock_vehicle_, RequestVehicleInfo(_, _)).Times(AnyNumber());
@@ -99,9 +114,10 @@ TEST_F(OtaManagerIntegrationFixture, TC2_FullOtaFlow_VehicleConditionMet_ACC) {
         .WillOnce(Return(ReturnValue::SUCCESS));
 
     int32_t req_id = TriggerUpdateRequest("tc2_app", 201);
-    SimulateServiceModeSuccess();
     actor_service_->OnVehicleInfoReceived(req_id, "Vehicle.LowVoltageSystemState", "acc");
     actor_service_->OnVehicleInfoReceived(req_id, "Vehicle.Speed", "60");
+    actor_service_->OnVehicleInfoReceived(req_id, "Vehicle.Powertrain.TractionBattery.StateOfCharge.Current", "50");
+    SimulateServiceModeSuccess();
 }
 
 // ========== F007 TC3: vehicle_info_enabled=false → skip vehicle check ==========
@@ -115,16 +131,19 @@ TEST_F(OtaManagerIntegrationFixture, TC3_VehicleInfoDisabled_SkipsVehicleCheck) 
     SimulateServiceModeSuccess();
 }
 
-// ========== F007 TC4: Vehicle condition not met → RunOtaUpdate not called ==========
+// ========== F007 TC4: Vehicle condition not met → OTA_MODE not entered & RunOtaUpdate not called ==========
 TEST_F(OtaManagerIntegrationFixture, TC4_VehicleConditionNotMet_UpdateAborted) {
+    EXPECT_CALL(*mock_server_, IsLifecycleEnabled()).WillRepeatedly(Return(true));
     EXPECT_CALL(*mock_server_, IsVehicleInfoEnabled()).WillRepeatedly(Return(true));
     EXPECT_CALL(*mock_vehicle_, RequestVehicleInfo(_, _)).Times(AnyNumber());
     EXPECT_CALL(*mock_server_, RunOtaUpdate(_)).Times(0);
 
+    int before = actor_service_->GetLifecycleRequestCount();
     int32_t req_id = TriggerUpdateRequest("tc4_app", 203);
-    SimulateServiceModeSuccess();
     actor_service_->OnVehicleInfoReceived(req_id, "Vehicle.LowVoltageSystemState", "drive");
     actor_service_->OnVehicleInfoReceived(req_id, "Vehicle.Speed", "80");
+    actor_service_->OnVehicleInfoReceived(req_id, "Vehicle.Powertrain.TractionBattery.StateOfCharge.Current", "50");
+    EXPECT_EQ(actor_service_->GetLifecycleRequestCount() - before, 0);
 }
 
 // ========== F007 TC5: Ignition + speed=0 also allowed ==========
@@ -135,9 +154,10 @@ TEST_F(OtaManagerIntegrationFixture, TC5_IgnitionSpeedZero_UpdateAllowed) {
         .WillOnce(Return(ReturnValue::SUCCESS));
 
     int32_t req_id = TriggerUpdateRequest("tc5_app", 204);
-    SimulateServiceModeSuccess();
     actor_service_->OnVehicleInfoReceived(req_id, "Vehicle.LowVoltageSystemState", "ignition");
     actor_service_->OnVehicleInfoReceived(req_id, "Vehicle.Speed", "0");
+    actor_service_->OnVehicleInfoReceived(req_id, "Vehicle.Powertrain.TractionBattery.StateOfCharge.Current", "50");
+    SimulateServiceModeSuccess();
 }
 
 // ========== Lifecycle FAILED → RunOtaUpdate not triggered ==========

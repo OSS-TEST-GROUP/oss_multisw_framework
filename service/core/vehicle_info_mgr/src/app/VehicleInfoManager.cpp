@@ -12,6 +12,7 @@
 #include <atomic>
 #include <zlib.h>
 #include <optional>
+#include <cstdlib>
 #include "GrpcVissClient.h"
 #include "RestHttpClient.h"
 #include "Utils.h"
@@ -146,7 +147,8 @@ public:
 
 private:
     void handleEvent(const std::string& eventJson) {
-        LOG_INFO << "[VehicleInfoManager] Received subscription event. : " << eventJson;
+        // 이벤트마다 전체 JSON(객체·궤적 등 수백 KB)을 찍으면 초당 100건 이상에서 CPU 를 크게 쓴다 → DEBUG.
+        LOG_DEBUG << "[VehicleInfoManager] Received subscription event. : " << eventJson;
         rapidjson::Document doc;
         doc.Parse(eventJson.c_str());
         if (doc.HasParseError() || !doc.IsObject() || !doc.HasMember("data")) {
@@ -196,9 +198,20 @@ private:
         std::lock_guard<std::mutex> lock(m_dataMutex);
         m_currentData.timestamp = ts;
         m_currentData.signals[path] = value;
-        LOG_INFO << "[VehicleInfoManager] Received " << path << ": " << value.substr(0,10) << " at " << ts;
+        LOG_DEBUG << "[VehicleInfoManager] Received " << path << ": " << value.substr(0,10) << " at " << ts;
 
+        // 스냅샷(59 개 신호의 현재값 전체 — 큰 ADS JSON 포함)을 데이터 포인트마다 복사하면 초당 100건
+        // 이상에서 10 초 창에 수 GB 가 쌓였다(151 실측 2026-10-28: RSS 11 GB, CPU 70%).
+        // 행 = 한 시점의 전체 상태라는 CSV 의미는 그대로 두고, 행을 m_snapshotInterval 마다 하나로 줄인다.
+        const auto now = std::chrono::steady_clock::now();
+        if (now - m_lastSnapshot < m_snapshotInterval) return;
+        m_lastSnapshot = now;
         m_buffer.push_back(m_currentData);
+        // 업로드가 밀려도(서버 무응답) 버퍼가 끝없이 자라지 않게 오래된 행부터 버린다.
+        if (m_buffer.size() > kMaxBufferedRows) {
+            m_buffer.erase(m_buffer.begin());
+            ++m_droppedRows;
+        }
     }
 
     void collectionLoop() {
@@ -237,7 +250,9 @@ private:
             m_buffer.clear();
         }
 
-        LOG_INFO << "Preparing to send " << dataToSend.size() << " data points.";
+        LOG_INFO << "Preparing to send " << dataToSend.size() << " data points."
+                 << (m_droppedRows ? " (dropped oldest: " + std::to_string(m_droppedRows) + ")" : "");
+        m_droppedRows = 0;
 
         // 1. Generate CSV
         std::stringstream ss;
@@ -314,6 +329,17 @@ private:
     
     std::vector<SignalData> m_buffer;
     SignalData m_currentData;
+    // 스냅샷 행 간격(VIM_SNAPSHOT_INTERVAL_MS, 기본 1000)과 버퍼 상한 — processDataPoint 주석 참조.
+    static constexpr size_t kMaxBufferedRows = 120;
+    std::chrono::milliseconds m_snapshotInterval{snapshotIntervalFromEnv()};
+    std::chrono::steady_clock::time_point m_lastSnapshot{};
+    size_t m_droppedRows = 0;
+
+    static long snapshotIntervalFromEnv() {
+        const char* v = std::getenv("VIM_SNAPSHOT_INTERVAL_MS");
+        const long ms = v ? std::atol(v) : 1000;
+        return ms >= 0 ? ms : 1000;
+    }
     std::mutex m_dataMutex;
     
     std::thread m_collectionThread;

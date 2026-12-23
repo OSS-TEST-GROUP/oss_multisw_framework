@@ -51,7 +51,7 @@ git clone git@github.com:obigo-gov/oss_multisw_framework.git
 |---|---|
 | `--release` | Release 모드로 빌드 (기본: Debug) |
 | `--build-unittest` | 유닛 테스트 포함 빌드 (Debug 강제) |
-| `--build-sils` | SiLS vECU Phase 1 PoC 빌드 활성화 |
+| `--build-sils` | SiLS vECU(`vehicle_interface`) 빌드 활성화 (레거시 도구는 기본 OFF) |
 | `--build-extension` | Extension 프레임워크 빌드 활성화 |
 | `--set-extension-platform=<PLATFORM>` | Extension 대상 플랫폼 지정 (`ROS2` \| `AGL` \| `AAutoSAR`) |
 | `--aarch64` | aarch64 크로스빌드 대상으로 설정 |
@@ -111,27 +111,38 @@ docker run --privileged \
 ### 로컬 x86_64 런타임 이미지 (통합 테스트용)
 
 ```bash
-# Debug 빌드 산출물로 로컬 이미지 생성
+# Debug 빌드 산출물로 로컬 MMF 이미지 생성 (core, ext-ros2)
 ./docker/build_local.sh
 
 # Release 빌드 산출물로 로컬 이미지 생성
 BUILD_TYPE=Release ./docker/build_local.sh
 
-# core 또는 ext-ros2 중 하나만 빌드
+# core, ext-ros2 또는 SiLS vECU 단독 이미지 중 하나만 빌드
 ./docker/build_local.sh --core-only
 ./docker/build_local.sh --ext-ros2-only
+BUILD_TYPE=Release ./docker/build_local.sh --sils-vecu-only
+
+# 기본 빌드 시 SiLS vECU 이미지까지 함께 생성하려면
+BUILD_TYPE=Release INCLUDE_SILS_VECU=1 ./docker/build_local.sh
 ```
 
-빌드 결과: `oss-mmf-core:local`, `oss-mmf-ext-ros2:local`
+빌드 결과: `oss-mmf-core:local`, `oss-mmf-ext-ros2:local`, *(옵션)* `oss-mmf-sils-vecu:local`
 
 ### 멀티아키 릴리즈 이미지 (x86_64 + aarch64, CI 배포용)
 
 ```bash
-# x86_64 + aarch64 모두 빌드하여 registry.obigo.com에 push
+# 1) 소스 빌드 — build_multiarch.sh 는 컴파일하지 않고 output/ 의 산출물을 이미지에 넣는다
+./build.sh --release                                          # x86_64  core + ROS2 확장
+./build.sh --release --set-extension-platform=AGL             # x86_64  AGL 확장 (기본 빌드에 없음)
+./build.sh --release --aarch64 --set-extension-platform=ROS2  # aarch64 core + ROS2 확장
+./build.sh --release --aarch64 --set-extension-platform=AGL   # aarch64 AGL 확장
+
+# 2) x86_64 + aarch64 이미지를 만들어 registry.obigo.com에 push (SiLS vECU 포함 시 INCLUDE_SILS_VECU=1)
 BUILD_TYPE=Release ./docker/build_multiarch.sh
+BUILD_TYPE=Release INCLUDE_SILS_VECU=1 ./docker/build_multiarch.sh --sils-vecu-only
 ```
 
-Push 결과: `registry.obigo.com/oss/oss-mmf-{core,ext-ros2,ext-agl}:latest`
+Push 결과: `registry.obigo.com/oss/oss-mmf-{core,ext-ros2,ext-agl}:latest` *(및 `INCLUDE_SILS_VECU=1` / `--sils-vecu-only` 시 `oss-mmf-sils-vecu:latest`)*
 
 ### docker buildx 직접 사용 (개별 이미지 빌드)
 

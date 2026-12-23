@@ -105,6 +105,19 @@ def is_valid_ros_pkg(name: str) -> bool:
     return bool(name) and bool(VALID_PKG_RE.match(name))
 
 
+def is_ros_mirror(idl_path: Path, idl_root: Path) -> bool:
+    """ros2/<pkg>/msg/*.idl 은 기존 ROS 패키지(builtin_interfaces, std_msgs,
+    autoware_* 등)의 IDL 사본이다 — 생성 대상 아님.
+
+    bare Fast DDS 앱(-typeros2)이 ROS 토픽을 직접 주고받으려고 둔 것이라
+    rosbridge 쪽은 이미 설치된 원본 ROS 패키지를 쓴다. 여기서 다시 만들면
+    'pkg::msg::Type' 표기를 .msg 로 못 옮겨 colcon 이 깨지고, 성공하더라도
+    ROS 기본 패키지를 덮어쓴다.
+    """
+    parts = idl_path.relative_to(idl_root).parts
+    return len(parts) == 4 and parts[0] == "ros2" and parts[2] == "msg"
+
+
 def map_type(dds_type: str, resolver: Callable[[str], Optional[str]]) -> str:
     """Convert a DDS IDL type to ROS2 .msg type using a resolver for nested
     custom types. resolver(struct_name) returns the owner package name or
@@ -286,7 +299,8 @@ def main() -> int:
     idl_root = Path(args.idl_root).resolve()
     work_dir = Path(args.work_dir).resolve()
 
-    idl_files = sorted(f for f in idl_root.rglob("*.idl") if f.name not in SKIP_FILES)
+    idl_files = sorted(f for f in idl_root.rglob("*.idl")
+                       if f.name not in SKIP_FILES and not is_ros_mirror(f, idl_root))
 
     # ── Cleanup stale auto-generated dirs ──────────────────────────────────
     # Any subdir of work/ whose package.xml carries our AUTO-GENERATED marker

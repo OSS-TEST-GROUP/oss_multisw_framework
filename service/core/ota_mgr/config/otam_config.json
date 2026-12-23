@@ -1,8 +1,12 @@
 {
   "server": {
-    "url": "http://localhost:10000",
-    "username": "admin",
-    "password": "start$44"
+    "url": "https://cd.obigo.com",
+    "username": "",
+    "password": "",
+    "token": "",
+    "tls_verify": true,
+    "connect_timeout_sec": 10,
+    "request_timeout_sec": 30
   },
   "vehicle_info_enabled": false,
   "lifecycle_enabled": true,

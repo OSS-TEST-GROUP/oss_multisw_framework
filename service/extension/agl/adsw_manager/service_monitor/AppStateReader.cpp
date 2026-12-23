@@ -67,8 +67,13 @@ namespace adsw_manager::agl {
             if (info.instance_state == ALIVE_INSTANCE_STATE) {
                 std::lock_guard<std::mutex> lock(mutex_);
                 last_received_time_ = std::chrono::steady_clock::now();
-                std::cout << "[AppStateReader] app_status received : [["
-                          << app_name_ << "]] " << msg.data() << std::endl;
+                // 앱은 상태를 1 초마다 다시 보낸다 — 매번 찍으면 하루 8 만 줄이 쌓인다(63 실측
+                // 2026-12-15: ext-agl 로그 3.5GB 의 대부분). 바뀔 때만 남긴다. 수신 시각은 위에서 갱신.
+                if (msg.data() != last_state_) {
+                    last_state_ = msg.data();
+                    std::cout << "[AppStateReader] app_status received : [["
+                              << app_name_ << "]] " << last_state_ << std::endl;
+                }
             }
         }
     }

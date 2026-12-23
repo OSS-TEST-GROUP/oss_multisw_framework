@@ -6,6 +6,9 @@
 // tests/integration/integration_smoke.py against rosbridge, verifying the
 // monitor-facing periodic signals (LifecycleDiagReport + NotifyOtaMgrHeartbeat)
 // flow end-to-end (lifecycle_mgr/OtaManager → dds_bridge → rosbridge → client).
+// It then runs the ctest integration lane (integration-tests-runnable.regex):
+// in-process DDS tests, real docker / docker compose container control, and the
+// L3 Autoware E2E suites against the mmf-autoware-mock image.
 pipeline {
     agent {
         label 'OSS-Agent'
@@ -26,7 +29,9 @@ pipeline {
         REGISTRY         = credentials('harbor-oss-ci')
         BUILDER_IMAGE    = "${IMAGE_REGISTRY}/${IMAGE_NAMESPACE}/${APP_NAME}-builder:latest"
 
-        BUILD_UNITTEST   = 'FALSE'
+        // ctest 레인이 돌릴 테스트 바이너리가 필요하다. FALSE 이면 .build 에
+        // CTestTestfile 이 없어 아래 ctest 단계가 0건 실행으로 조용히 통과했다.
+        BUILD_UNITTEST   = 'TRUE'
         EXTENSION_PLATFORM = 'ROS2'
         BUILD_MODE       = 'Debug'
 
@@ -38,13 +43,24 @@ pipeline {
         SDK_DIR          = "${HOME}/obigo-sdk"
 
         COMPOSE_FILE     = 'docker/compose/docker-compose-integration.yaml'
+        // OSS-Agent 에는 nvidia 런타임이 없다 — base 의 GPU 예약이 컨테이너 생성 자체를
+        // 거부시켜(#10~#48 연속 실패) 뒤 ctest 단계까지 skip 됐다. GPU 예약만 지운다.
+        COMPOSE_NOGPU    = 'docker/compose/docker-compose-nogpu.override.yaml'
+        // smoke 가 보는 rosbridge 토픽은 core + ext-ros2 만 있으면 나온다.
+        // Autoware 파티션·security 스택은 GPU/외부 의존이라 CI 에서 띄우지 않는다.
+        SMOKE_SERVICES   = 'mmf-core mmf-ext-ros2'
         ROSBRIDGE_WS_URL = 'ws://127.0.0.1:9090'
         // give DDS discovery + rosbridge startup time before sampling
         SMOKE_TIMEOUT_SEC = '60'
+
+        // ctest 레인 테스트 이미지 (에이전트 호스트 docker 에 빌드, 러너가 소켓으로 사용)
+        AUTOWARE_MOCK_IMAGE = 'mmf-autoware-mock:humble'
+        ADSW_TEST_IMAGE     = 'adsw-test-app:latest'
     }
 
     options {
-        timeout(time: 90, unit: 'MINUTES')
+        // 빌드(+unittest) ~25분 + smoke ~5분 + ctest 레인(Autoware E2E 포함) ~25분
+        timeout(time: 150, unit: 'MINUTES')
         disableConcurrentBuilds()
         timestamps()
     }
@@ -123,7 +139,7 @@ pipeline {
                         sh '''
                             set -e
                             cd /home/ossuser/workspace
-                            ./build.sh --set-extension-platform=ROS2
+                            ./build.sh --build-unittest --set-extension-platform=ROS2
                         '''
                     }
                 }
@@ -145,12 +161,18 @@ pipeline {
 
         stage('Integration Smoke') {
             steps {
+                // smoke 가 실패해도 아래 ctest 단계는 돌린다 (빌드 결과는 FAILURE 로 남김).
+                catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
                 sh '''
                     set -e
+                    # nogpu override 의 `!reset` 은 Compose 2.24+ 문법.
+                    docker compose version
+                    # 방금 빌드한 :local 이미지로 띄운다 (Build Runtime Images 단계 산출물).
+                    export CORE_IMG=oss-mmf-core:local EXTROS2_IMG=oss-mmf-ext-ros2:local
                     # Fresh stack each run.
                     docker compose -f ${COMPOSE_FILE} down --remove-orphans || true
-                    docker compose -f ${COMPOSE_FILE} up -d
-                    docker compose -f ${COMPOSE_FILE} ps
+                    docker compose -f ${COMPOSE_FILE} -f ${COMPOSE_NOGPU} up -d ${SMOKE_SERVICES}
+                    docker compose -f ${COMPOSE_FILE} -f ${COMPOSE_NOGPU} ps
 
                     # Wait for rosbridge_server to accept WebSocket connections.
                     for i in $(seq 1 30); do
@@ -168,35 +190,89 @@ pipeline {
                         python3 tests/integration/integration_smoke.py
                     deactivate
                 '''
+                }
             }
         }
 
-        // ── ctest self-contained integration subset ──────────────────────────
-        // Runs the CI-runnable subset (docker/scripts/integration-tests-runnable.regex)
-        // via run_integration.sh INSIDE the builder image (has the built .build
-        // binaries + Fast DDS + ROS). Each run joins a UNIQUE non-zero DDS domain,
-        // so it never cross-talks with the compose stack still up on domain 0.
-        // No --network=host: the container's own net namespace is a second layer
-        // of isolation on top of the domain id. Results publish as JUnit; per-test
-        // failures do NOT hard-fail the build (run_integration.sh uses `|| true`).
-        stage('Integration ctest (self-contained)') {
+        // ── ctest test images ────────────────────────────────────────────────
+        // Built on the agent host docker; the runner below drives them through the
+        // mounted socket. The mock (~760MB) is reused when present; the 9MB
+        // adsw-test-app is rebuilt every run so Dockerfile edits take effect.
+        stage('Prepare Test Images') {
+            steps {
+                sh '''
+                    set -e
+                    if ! docker image inspect ${AUTOWARE_MOCK_IMAGE} >/dev/null 2>&1; then
+                        docker build -f docker/test/Dockerfile.autoware-mock -t ${AUTOWARE_MOCK_IMAGE} .
+                    fi
+                    docker build -t ${ADSW_TEST_IMAGE} \
+                        service/extension/ros2/adsw_manager/unittest/docker
+                '''
+            }
+        }
+
+        // ── ctest integration lane ───────────────────────────────────────────
+        // Runs docker/scripts/integration-tests-runnable.regex via
+        // run_integration.sh INSIDE the builder image. Three kinds of test:
+        //   - in-process DDS pub/sub / endpoint tests
+        //   - ContainerDocker* / ContainerDockerCompose* : real docker + compose
+        //   - L3Autoware*  : fork lifecycle_mgr + adsw_manager here and run the
+        //                    ROS nodes in the mock container (--network host)
+        // So the runner needs, from the agent host:
+        //   - docker socket + its group, the docker CLI and the compose plugin
+        //     (the builder image ships neither)
+        //   - /tmp shared 1:1: the tests write CycloneDDS XML / config dirs under
+        //     /tmp and pass those paths to `docker run -v`, which the HOST daemon
+        //     resolves. With a private /tmp the daemon creates empty root-owned
+        //     dirs on the host instead and the container gets no config.
+        //   - --network host: DDS discovery between runner and mock container
+        // Isolation from the compose stack (domain 0) is by DDS domain only:
+        // run_integration.sh uses MMF_INTEGRATION_DOMAIN, each E2E suite picks
+        // its own non-zero domain (autoware_e2e_common.h E2EDomainId).
+        // Results publish as JUnit; per-test failures do NOT hard-fail the build
+        // (run_integration.sh uses `|| true`) — they mark it UNSTABLE.
+        stage('Integration ctest') {
             steps {
                 script {
+                    def dockerGid  = sh(script: 'stat -c %g /var/run/docker.sock', returnStdout: true).trim()
+                    def dockerBin  = sh(script: 'command -v docker', returnStdout: true).trim()
+                    // compose v2 plugin 위치는 설치 방식마다 다르다 (docker-ce 패키지 / 수동 설치).
+                    def pluginDir  = sh(script: '''
+                        for d in /usr/libexec/docker/cli-plugins /usr/lib/docker/cli-plugins \
+                                 /usr/local/lib/docker/cli-plugins ${HOME}/.docker/cli-plugins; do
+                            if [ -x "$d/docker-compose" ]; then echo "$d"; exit 0; fi
+                        done
+                        echo "docker compose plugin not found on agent" >&2; exit 1
+                    ''', returnStdout: true).trim()
                     def dockerArgs = [
+                        '--network=host',
                         '-u 1000:1000',
+                        "--group-add ${dockerGid}",
                         '-w /home/ossuser/workspace',
+                        '-v /var/run/docker.sock:/var/run/docker.sock',
+                        "-v ${dockerBin}:/usr/bin/docker:ro",
+                        "-v ${pluginDir}:/usr/libexec/docker/cli-plugins:ro",
+                        '-v /tmp:/tmp',
+                        '-e MMF_E2E_ROOT=/home/ossuser/workspace',
+                        "-e MMF_E2E_OUTPUT=/home/ossuser/workspace/output/x86_64/${BUILD_MODE}",
+                        "-e MMF_AUTOWARE_TEST_IMAGE=${AUTOWARE_MOCK_IMAGE}",
+                        '-e MMF_E2E_FASTDDS_LIB=/opt/Fast-DDS/output/ros2_x86_64/lib',
                         "-v ${SDK_DIR}:/opt",
                         "-v ${WORKSPACE}/.build:/home/ossuser/workspace/.build",
                         "-v ${WORKSPACE}/idl:/home/ossuser/workspace/idl",
                         "-v ${WORKSPACE}/output:/home/ossuser/workspace/output",
-                        "-v ${WORKSPACE}/docker/scripts/run_integration.sh:/home/ossuser/workspace/docker/scripts/run_integration.sh",
-                        "-v ${WORKSPACE}/docker/scripts/integration-tests-runnable.regex:/home/ossuser/workspace/docker/scripts/integration-tests-runnable.regex",
-                        "-v ${WORKSPACE}/docker/build_environment/fastdds-profile.xml:/home/ossuser/workspace/docker/build_environment/fastdds-profile.xml"
+                        // E2E 는 service/core/lifecycle_mgr/config 를 lifecycle_mgr 설정으로 쓴다
+                        "-v ${WORKSPACE}/service:/home/ossuser/workspace/service",
+                        "-v ${WORKSPACE}/docker:/home/ossuser/workspace/docker"
                     ].join(' ')
                     docker.image("${BUILDER_IMAGE}").inside(dockerArgs) {
                         sh '''
                             cd /home/ossuser/workspace
-                            MMF_INTEGRATION_DOMAIN=137 CTEST_TIMEOUT=60 \
+                            docker version --format 'docker client {{.Client.Version}} / server {{.Server.Version}}'
+                            docker compose version
+                            # Autoware E2E 는 suite 마다 lifecycle_mgr+adsw_manager+mock 컨테이너를
+                            # 띄워 테스트당 20~30초 걸린다. 60초 기본값이면 정상 케이스도 잘린다.
+                            MMF_INTEGRATION_DOMAIN=137 CTEST_TIMEOUT=300 \
                                 bash docker/scripts/run_integration.sh
                         '''
                     }

@@ -70,8 +70,7 @@ EntityStatusWithTrajectoryArray { EntityStatusWithTrajectory[] data }
 
 ### ★ 단위 변환이 없다는 것이 오히려 위험하다
 
-SS_v2 는 이미 SI + 라디안(`geometry_msgs`)이라 변환이 **없다**. MORAI 어댑터가 deg→rad,
-km/h→m/s, deg/s→rad/s 세 개를 바꿔야 하는 것과 대조된다.
+SS_v2 는 이미 SI + 라디안(`geometry_msgs`)이라 변환이 **없다**. 반면 MORAI 연동(`vehicle_interface` 내장 `MoraiBackend`, `SILS_BACKEND=morai`)은 `deg→rad`, `km/h→m/s`, `deg/s→rad/s` 세 개를 변환해야 하는 것과 대조된다. *(또한 2026-11 이후 과거 외부 Autoware 브리지 `aw_control_target_bridge` / `aw_vehicle_status_bridge` / `aw_ego_state_bridge` 는 `vehicle_interface` 내부 `AutowareFastDdsAdapter` 로 통합되어 제거되었으며, 본 디렉터리에는 SS_v2 연동용 3종 브리지만 유지된다.)*
 
 그래서 더 위험하다 — **리뷰할 때 무서워 보이는 게 없다.** 쿼터니언 부호가 뒤집혀 있거나 ego 를
 잘못 고르면 아무도 눈치채지 못한다. 그 부분을 `include/ss2_ego_mapping.hpp` 로 떼어내

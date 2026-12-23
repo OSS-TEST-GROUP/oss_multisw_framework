@@ -39,6 +39,10 @@ std::string OtamServerApiClientImpl::SendRequest(
     CURL* curl = nullptr;
     struct curl_slist* headers = nullptr;
 
+    // Reset first: on a transport failure we never reach the getinfo below and
+    // a stale code from the previous request would be read as this one's.
+    last_http_code_ = 0;
+
     try {
         curl = curl_easy_init();
         if (!curl)
@@ -63,8 +67,29 @@ std::string OtamServerApiClientImpl::SendRequest(
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, WriteCallback);
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+
+        // TLS verification is ON by default. It was previously hard-disabled,
+        // which is harmless against a localhost mock but strips all MITM
+        // protection once the OTA server is a real HTTPS host. Verifying needs
+        // a CA bundle in the image (ca-certificates); the opt-out exists only
+        // for lab servers with a self-signed cert.
+        const long verify = options_.tls_verify ? 1L : 0L;
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, verify);
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, options_.tls_verify ? 2L : 0L);
+
+        // Bound every request: without these a stalled network hangs the
+        // calling OTA service thread indefinitely. NOSIGNAL keeps the timeouts
+        // safe when curl runs off the main thread.
+        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT,
+                         static_cast<long>(options_.connect_timeout_sec));
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT,
+                         static_cast<long>(options_.request_timeout_sec));
+        curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+
+        // Redirects are deliberately NOT followed: the Authorization header
+        // would be replayed to whatever host the redirect names. A 3xx here
+        // almost always means the configured url is http:// on a server that
+        // upgrades to https:// — reported explicitly below.
 
         if (!body.empty())
             curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
@@ -82,9 +107,20 @@ std::string OtamServerApiClientImpl::SendRequest(
 
         long http_code = 0;
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
+        last_http_code_ = http_code;
         if (http_code < 200 || http_code >= 300) {
             std::cout << "[OtamServerApiClientImpl] HTTP failed: "
                       << http_code << " from " << url << std::endl;
+            if (http_code == 301 || http_code == 302 ||
+                http_code == 307 || http_code == 308) {
+                std::cout << "[OtamServerApiClientImpl] Redirect not followed"
+                          << " — configure server.url with https://"
+                          << std::endl;
+            } else if (http_code == 401 || http_code == 403) {
+                std::cout << "[OtamServerApiClientImpl] Unauthorized —"
+                          << " token expired or insufficient permission"
+                          << std::endl;
+            }
         }
     } catch (const std::exception& e) {
         std::cout << "[OtamServerApiClientImpl] SendRequest failed: "

@@ -48,6 +48,10 @@ public:
     bool ReadMessage(lifecyclemgr::NotifyServiceState& msg) {
         return Read(msg);
     }
+
+    bool ReadMessages(std::vector<lifecyclemgr::NotifyServiceState>& msgs) {
+        return Read(msgs);
+    }
     
     bool WasDataReceived() const { return data_received_; }
     
@@ -423,6 +427,32 @@ TEST_F(DDSMessageEndPointReadTest, ReadBeforeAnyDataWritten) {
     
     reader_endpoint->Finalize();
     writer_endpoint->Finalize();
+}
+
+TEST_F(DDSMessageEndPointReadTest, ReadVector_WithAndWithoutReader) {
+    auto uninit_ep = std::make_unique<NotifyServiceStateTestEndPoint>();
+    std::vector<lifecyclemgr::NotifyServiceState> msgs;
+    EXPECT_FALSE(uninit_ep->ReadMessages(msgs));
+    EXPECT_FALSE(uninit_ep->is_stopped());
+    EXPECT_EQ(uninit_ep->LastPublicationHandle(), eprosima::fastdds::dds::InstanceHandle_t());
+
+    const std::string topic = "notify_vector_topic";
+    auto writer = std::make_unique<NotifyServiceStateTestEndPoint>(topic);
+    ASSERT_TRUE(writer->Initialize(publisher_participant_, publisher_, nullptr));
+    auto reader = std::make_unique<NotifyServiceStateTestEndPoint>(topic);
+    ASSERT_TRUE(reader->Initialize(subscriber_participant_, nullptr, subscriber_));
+    WaitForDiscovery();
+
+    lifecyclemgr::NotifyServiceState sent_msg;
+    sent_msg.service_list().push_back("test_svc");
+    ASSERT_TRUE(writer->Write(&sent_msg));
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    EXPECT_TRUE(reader->ReadMessages(msgs));
+    EXPECT_FALSE(msgs.empty());
+
+    reader->Finalize();
+    writer->Finalize();
 }
 
 int main(int argc, char** argv) {

@@ -24,10 +24,10 @@ class ServiceExecutor {
     ServiceExecutor();
     virtual ~ServiceExecutor();
 
-    bool Initialize();
+    virtual bool Initialize();
 
-    bool Start();
-    void Stop();
+    virtual bool Start();
+    virtual void Stop();
 
     void SetExecutorNum(uint32_t num);
 

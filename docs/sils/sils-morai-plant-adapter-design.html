@@ -117,9 +117,9 @@
 <body>
 <div class="wrap">
   <header>
-    <div class="eyebrow">SiLS · libsils_vecu · plant 결합 설계 — 검토 단계</div>
-    <h1>MORAI / AWSIM Plant 어댑터 — 3안 비교</h1>
-    <p class="lede">MORAI(또는 TIER IV <b>AWSIM</b>)를 SiLS vECU의 plant로 붙일 때 <b>어느 포트로 어떻게 결합할지</b>를 정한다. 코드보다 <b>프레이밍 결정</b>이 먼저 — 이 결정이 구현 전체를 가른다. 갭은 두 축이다: <b>SISO↔MIMO</b>, 그리고 <b>in-process↔out-of-process(버스 너머 공유 세계)</b>.</p>
+    <div class="eyebrow">SiLS · IPlantBackend · MORAI 연동 설계 및 구현 완료 (2026-11)</div>
+    <h1>MORAI / AWSIM Plant 어댑터 — 설계 비교 및 현행 구현</h1>
+    <p class="lede">초기 Option 2(정준 버스 결합: <code>CanonicalDdsBackend</code>) 프로토타입을 거쳐, 현재는 <b>단일 <code>vehicle_interface</code> vECU 내부의 <code>IPlantBackend</code> 추상화(<code>MoraiBackend</code>)</b>가 FastDDS로 MORAI 토픽(<code>rt/ctrl_cmd</code>, <code>rt/Ego_topic</code>, <code>rt/lamps</code>)을 직접 송수신하도록 구현 완료되었습니다.</p>
     <div class="legend">
       <span class="lg"><span class="sw" style="background:var(--state)"></span>STATE / 권장</span>
       <span class="lg"><span class="sw" style="background:var(--ctrl)"></span>명령 · setpoint / 절충</span>
@@ -348,21 +348,38 @@
   </section>
 
   <section>
-    <h2>⑥ 열린 질문 — 리뷰에서 결정</h2>
+    <h2>⑥ 리뷰 당시 열린 질문 — 해결 및 현행화 완료</h2>
     <div class="card">
-      <ol class="q">
-        <li><b>프레이밍</b>: Option 2 단독 vs Option 3(포트 래핑)?</li>
-        <li><b>채널맵 위치</b>: 새 yaml(<code>config/sils/channelmap/*.yaml</code>) vs 기존 speclist/env 확장?</li>
-        <li><b>VSS 정합</b>: 채널 신호명을 VISS/VSS path에 직접 바인딩(vehicle_info_mgr 계약 재사용) vs 독립 이름공간?</li>
-        <li><b>lockstep 대상</b>: AWSIM 우선(ROS2 훅 용이) vs MORAI 우선(원 요구)?</li>
-        <li><b>BehaviorOutput MIMO</b>: 스칼라 <code>value</code> 유지 + 채널 사이드채널 vs 구조 교체?</li>
-      </ol>
+      <table>
+        <thead><tr><th>기존 질문</th><th>최종 확정 및 현행 구현 (2026-11)</th></tr></thead>
+        <tbody>
+          <tr><td><b>프레이밍</b> (Option 2 vs Option 3)</td><td>초기 S1~S5는 Option 2(정준 버스 <code>CanonicalDdsBackend</code>)로 검증 완료 후, 현행 단일 vECU에서는 <code>IPlantBackend</code> 추상 인터페이스(<code>MoraiBackend</code>·<code>CarlaBackend</code>·<code>InProcessPlantBackend</code>·<code>CanonicalDdsBackend</code>)로 발전 통합</td></tr>
+          <tr><td><b>채널맵 / 토픽 위치</b></td><td>정준 모드는 <code>SILS_CHANNELMAP</code> 유지, MORAI 직접 연동은 <code>SILS_BACKEND=morai</code> + <code>SILS_MORAI_*</code> env로 설정</td></tr>
+          <tr><td><b>단위·좌표 변환 주체</b></td><td>외부 별도 프로세스 어댑터 대신 <code>MoraiBackend</code>(<code>morai_mapping.hpp</code>) 내부에서 <code>deg→rad</code>, <code>km/h→m/s</code> 변환 직접 수행</td></tr>
+        </tbody>
+      </table>
     </div>
   </section>
 
-  <footer>SiLS · MORAI/AWSIM plant 어댑터 설계안 (검토 단계) · 권장 Option 2(버스 결합) · 동반: sils-morai-plant-adapter-design.md · 토폴로지: sils-morai-autoware-topology.html ①/④</footer>
+  <section>
+    <h2>⑦ 현행 구현 완료 — 단일 vECU <code>MoraiBackend</code> (<code>SILS_BACKEND=morai</code>)</h2>
+    <div class="rec-line"><b>구현 완료:</b> <code>service/sils/vecu/src/backends/morai_backend.hpp</code> 및 <code>morai_mapping.hpp</code> — 외부 브리지 없이 FastDDS로 MORAI 토픽을 직접 송수신하며, 단위/통합 테스트 100% 통과.</div>
+    <div class="card" style="margin-top:14px">
+      <table>
+        <thead><tr><th>방향</th><th>FastDDS 토픽명 (기본)</th><th>메시지 타입 &amp; 변환 사양</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">발행 (vECU → MORAI)</td><td class="mono"><code>rt/ctrl_cmd</code></td><td><code>morai_msgs::msg::dds_::CtrlCmd_</code> — <code>longl_cmd_type=3</code>(가속도 m/s² 기본), <code>1</code>(페달), <code>2</code>(속도 km/h) 지원</td></tr>
+          <tr><td class="mono">발행 (vECU → MORAI)</td><td class="mono"><code>rt/lamps</code></td><td><code>morai_msgs::msg::dds_::Lamps_</code> — 방향지시등(turn_signal)·비상등(hazard_signal) 제어</td></tr>
+          <tr><td class="mono">구독 (MORAI → vECU)</td><td class="mono"><code>rt/Ego_topic</code></td><td><code>morai_msgs::msg::dds_::EgoVehicleStatus_</code> — <code>heading</code>(deg→rad), <code>front_steer</code>(deg→rad), <code>angular_velocity.z</code>(deg/s→rad/s), <code>velocity.x</code>(km/h|m/s→m/s)</td></tr>
+        </tbody>
+      </table>
+      <p style="margin:.9rem 0 0;font-size:13px;color:var(--muted)"><b>검증 현황:</b> <code>test_plant_backends_mapping.cpp</code> (33 checks) 및 <code>test_fastdds_integration.cpp</code> (Mock MORAI Sim 폐루프 포함 41 checks) 100% PASS.</p>
+    </div>
+  </section>
+
+  <footer>SiLS · MORAI/CARLA/InProcess 백엔드 연동 · MoraiBackend 구현 완료 · 동반: sils-morai-plant-adapter-design.md · sils-carla-plant-adapter-design.md</footer>
 </div>
 
-<div id="sils-doc-stamp" style="max-width:1100px;margin:2rem auto 1.5rem;padding:.75rem 1rem;border-left:3px solid #f0a800;background:rgba(240,168,0,.08);font:13px/1.6 system-ui,-apple-system,sans-serif;color:inherit;opacity:.9"><strong>이 HTML 은 손으로 만든 시각 요약이며 생성 스크립트가 없다 — 정본은 짝이 되는 <code>.md</code> 다.</strong> 내용이 충돌하면 <code>.md</code> 를 믿을 것. 기준 commit: <code>3c61230</code> · 정합성 점검 2026-08-04.</div>
+<div id="sils-doc-stamp" style="max-width:1100px;margin:2rem auto 1.5rem;padding:.75rem 1rem;border-left:3px solid #0b8f82;background:rgba(11,143,130,.08);font:13px/1.6 system-ui,-apple-system,sans-serif;color:inherit;opacity:.9"><strong>현행화 완료 (2026-11-16):</strong> 기존 Option 2 설계 이력과 함께 단일 vECU(<code>vehicle_interface</code>) 내부 <code>IPlantBackend</code>(<code>MoraiBackend</code>) 구현 완료 사양(§7) 반영. 정본: <a href="sils-morai-plant-adapter-design.md">sils-morai-plant-adapter-design.md</a>.</div>
 </body>
 </html>

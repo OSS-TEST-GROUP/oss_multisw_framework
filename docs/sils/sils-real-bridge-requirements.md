@@ -2,7 +2,12 @@
 
 SiLS vECU를 **실제 MORAI(플랜트) + Autoware(인지·판단)**와 닫힌 루프로 연동하기 위한 요구사항. 다른 개발자가 바로 착수할 수 있도록 **항목별**로 정리한다. 브리지 두 개(MORAI·Autoware)가 몸통이고, 어디에도 안 속하는 **공통층**이 소수 있다.
 
-> **핵심 사실**: 정규 계약(IDL)·vECU 소비/발행부·요구/시나리오 판정((a)(b))은 **이미 완성**되어 있다. 남은 일은 **"알려진 ROS2 메시지 ↔ 알려진 정규 계약" 번역 + 기동 배관**이다. 정규 계약이 authoritative이고, 아래 ROS2 메시지 필드·단위는 실제 `morai_msgs`/`autoware_*_msgs` 정의로 **[확인]** 후 확정한다.
+> **핵심 사실 (2026-11-16 아키텍처 전환 반영)**: 본 문서 작성 당시(2026-08) 계획했던 **외부 `rclcpp` 브리지 2종(`BR-A` Autoware↔DDS, `BR-M` MORAI↔DDS)과 중간 IDL `ControlTarget.idl`** 은 이후 **단일 `vehicle_interface` vECU 바이너리 내부로 통합 구현**되어 더 이상 별도 브리지 프로세스가 필요하지 않다(커밋 `5360b9d` 이후).
+> - **BR-A 대체 완료**: [`AutowareFastDdsAdapter`](../../service/sils/vecu/src/autoware_fastdds_port.hpp) 가 Autoware `rt/control/command/*`·`rt/autoware/engage` (7 Sub) 및 `rt/vehicle/status/*` (7 Pub)를 FastDDS로 직접 송수신.
+> - **BR-M 대체 완료**: [`MoraiBackend`](../../service/sils/vecu/src/backends/morai_backend.hpp) (`SILS_BACKEND=morai`)가 `rt/ctrl_cmd`·`rt/lamps`·`rt/Ego_topic` 와 단위 변환(`deg↔rad`, `km/h↔m/s`)을 직접 처리.
+> - **SS_v2 (`BR-S`)**: [`adapters/ss2`](../../adapters/ss2/README.md) 의 잔존 브리지 3종(`ss2_ego_bridge`, `ss2_control_bridge`, `aw_localization_bridge`)이 `SILS_BACKEND=canonical` (`sils/ego/*`) 경로로 연결.
+> - **남은 실환경 과제**: `BR-C-1`(MORAI 외부 Sync/Step 제어 가능 여부 및 결정론 한계), 실 MORAI 시뮬레이터와의 좌표 프레임·필드 현장 검증.  
+> 아래 §0~§6 본문은 요구사항 정의 배경과 단위·필드 매핑 체크리스트(현 `MoraiBackend`/`AutowareFastDdsAdapter` 구현 근거)로 보존한다.
 
 관련: [플랜트결합 설계](sils-morai-plant-adapter-design.md) · [VCU/Autoware 설계](sils-vehicle-interface-autoware.md) · [기능검증·상호운용](sils-functional-verification-interop.md)
 
@@ -59,17 +64,14 @@ SiLS vECU를 **실제 MORAI(플랜트) + Autoware(인지·판단)**와 닫힌 �
 - 브리지는 **ROS2 ↔ 우리 DDS 정규 계약** 경계(rclcpp 노드). ClockMaster의 tick에 MORAI가 물리는지가 결정론을 좌우(BR-C-1).
 - **MMF = 배포·수명 관리 평면**(제어 평면, 데이터 루프 아님): `adsw_manager`+`lifecycle_mgr`가 speclist 기반으로 vECU를 **컨테이너 서비스로 기동·관리**(경로 B, `oss-mmf-sils-vecu` 이미지로 실기동 검증됨). "vECU가 어떻게 뜨고 관리되나"의 답. 브리지(#1)도 완성되면 MMF 서비스로 배포 가능 → **BR-C-3 오케스트레이션이 MMF speclist로 수렴**할 수 있다.
 
-## 1. 이미 확정된 것 — 브리지 개발자가 건드리지 않는 경계
+## 1. 구현된 경계 및 현재 구조 (`2026-11` 현행)
 
 | 자산 | 위치 | 상태 |
 |---|---|---|
-| 정규 계약 IDL | `idl/dds/sils/{EgoState,VehicleControl,ControlTarget}.idl` | ✅ 확정 (필드·단위·프레임 명시) |
-| vECU(VCU) 소비/발행 | `service/sils/vecu`, 예제 `vehicle-interface` | ✅ EgoState+ControlTarget 소비 → VehicleControl 발행 |
-| 채널 토픽 | `sils/ego/state`·`autoware/control_target`(in), `sils/ego/cmd`(out) | ✅ 채널맵 확정 |
-| 판정 트레이스 | vECU가 `state_received`/`target_received`/`control_published` emit | ✅ **브리지가 버스에 실 데이터만 얹으면 evaluate/gate가 실 런 판정** |
+| 정규 계약 IDL | `idl/dds/sils/{EgoState,VehicleControl}.idl` *(Canonical/SS_v2 백엔드용; 과거 `ControlTarget.idl`은 제거)* | ✅ 확정 (`vehicle_interface` 내장) |
+| vECU(VCU) 통합 바이너리 | `service/sils/vecu`, `service/sils/examples/vehicle-interface` (`vehicle_interface`) | ✅ **Autoware 7 Sub/7 Pub 직결 + 4종 백엔드(`inprocess`/`morai`/`carla`/`canonical`) 구현 완료** (112 checks PASS) |
+| 단독 Docker 패키징 | `docker/Dockerfile.rel --target runtime-mmf-sils-vecu` (`--sils-vecu-only`) | ✅ MMF core와 분리 패키징 완료 (`2026-11-16`) |
 | 요구·시나리오 판정 | `evaluate.py --requirements`, `import_openscenario.py` | ✅ (a)(b) 완료 |
-
-→ **브리지의 유일한 책임은 "실 데이터를 정규 토픽에 얹기"**. 트레이스 캡처·판정은 공짜로 따라온다.
 
 ---
 
@@ -382,13 +384,13 @@ L0/L1·회귀는 재생으로 충분하고, **L3 는 시나리오 실행이 필�
 
 ---
 
-## 7. 범위 요약
+## 7. 범위 요약 (`2026-11-16` 구현 완료 기준)
 
-| 버킷 | 요구 | 규모 |
+| 버킷 | 원래 요구 | 2026-11 현재 상태 |
 |---|---|---|
-| **BR-M** MORAI 브리지 | 상태 IN + 명령 OUT 번역 | 중 (OUT 종방향 모드가 변수) |
-| **BR-A** Autoware 브리지 | 타깃 IN(거의 1:1) + 상태 피드백 경로 | 소~중 |
-| **BR-C** 공통 | clock 확인 + interop + 오케스트레이션 | 소 (단 BR-C-1은 리스크) |
-| ~~계약·vECU·판정·요구·시나리오~~ | — | ✅ 완료 |
+| **BR-M** MORAI 번역 | 상태 IN + 명령 OUT 번역 | ✅ **`MoraiBackend` (`morai_backend.hpp`)로 `vehicle_interface` 내장 완료** (`rt/ctrl_cmd`·`rt/lamps`·`rt/Ego_topic`). 실 시뮬레이터 필드/좌표 현장 검증만 남음 |
+| **BR-A** Autoware 연동 | 타깃 IN + 상태 피드백 (`ControlTarget.idl` 경유) | ✅ **`AutowareFastDdsAdapter` (`autoware_fastdds_port.hpp`)로 직결 구현 완료** (`aw_*_bridge` 3종 및 `ControlTarget.idl` 폐기) |
+| **BR-C** 공통 | clock 확인 + interop + 패키징/오케스트레이션 | ✅ FastDDS interop & `oss-mmf-sils-vecu` 단독 이미지 완료. **BR-C-1(MORAI Sync API 지원 여부)** 은 벤더/실환경 확인 대기 |
+| **계약·vECU·안전 코어·검증** | — | ✅ **완료** (`vehicle_interface`, 112 checks PASS) |
 
-**결론**: 두 브리지 + clock 확인 1 + interop/오케스트레이션 2 = #1 요구사항 닫힘. 번역 대상(양쪽 메시지·정규 계약)이 다 확정돼 있어 범위가 명확하며, **BR-C-1(MORAI 스텝 제어)만 먼저 답하면** 나머지는 순수 번역·배관이다.
+**결론**: 초기 요구사항의 브리지 2종(`BR-M`, `BR-A`)은 모두 단일 `vehicle_interface` vECU 내부로 통합 구현되었다. 남은 핵심 과제는 **실 MORAI/Autoware 환경에서의 폐루프 검증 및 Sync Mode 확인(BR-C-1)** 이다.

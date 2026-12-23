@@ -670,3 +670,34 @@ int main(int argc, char** argv) {
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
 }
+
+TEST_F(ConditionEvaluatorTest, FormatMessage_FillsIntegerPlaceholders) {
+    auto data = std::make_shared<diagnostic_manager::VariantData>();
+    data->SetName("mmf/lifecyclemgr/LifecycleDiagReport");
+    data->SetValue("running_service_num", static_cast<int32_t>(2));
+    data->SetValue("total_services_num", static_cast<int32_t>(3));
+    data_manager->UpdateData(data);
+    AddReferenceMessage("LifecycleDiagReport", "mmf/lifecyclemgr/LifecycleDiagReport", MessageProtocolType::DDS);
+
+    EXPECT_EQ("At least one service is not alive. (running 2/3)",
+              ins->FormatMessage("At least one service is not alive. "
+                                 "(running {LifecycleDiagReport.running_service_num}/{LifecycleDiagReport.total_services_num})"));
+}
+
+TEST_F(ConditionEvaluatorTest, FormatMessage_FillsBoolStringDouble) {
+    auto data = std::make_shared<diagnostic_manager::VariantData>();
+    data->SetName("StatusMessage");
+    data->SetValue("ok", true);
+    data->SetValue("name", std::string("ota"));
+    data->SetValue("ratio", 0.5);
+    data_manager->UpdateData(data);
+    AddReferenceMessage("Status", "StatusMessage", MessageProtocolType::DDS);
+
+    EXPECT_EQ("ota ok=true ratio=0.5", ins->FormatMessage("{Status.name} ok={Status.ok} ratio={Status.ratio}"));
+}
+
+TEST_F(ConditionEvaluatorTest, FormatMessage_KeepsUnknownPlaceholderAndPlainText) {
+    EXPECT_EQ("All services are running.", ins->FormatMessage("All services are running."));
+    EXPECT_EQ("missing {Nothing.here} {not a placeholder}",
+              ins->FormatMessage("missing {Nothing.here} {not a placeholder}"));
+}

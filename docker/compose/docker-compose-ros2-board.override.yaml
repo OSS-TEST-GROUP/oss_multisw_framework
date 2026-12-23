@@ -1,0 +1,47 @@
+# ROS2 컴퓨트 보드(HPC, 예: 151 AADP arm64)용 compose 오버라이드 — docker-compose-integration.yaml 과 함께 쓴다.
+#
+#   docker compose --env-file docker/compose/.env.integration \
+#                  -f docker/compose/docker-compose-integration.yaml \
+#                  -f docker/compose/docker-compose-ros2-board.override.yaml \
+#                  up -d mmf-core mmf-ext-ros2
+#
+# 보드에서는 compose 파일 둘과 env 파일을 한 디렉토리에 둔다(151: /home/beyhpc/oss, `.env` 는
+# `.env.integration` 심링크). oss-domain-apply 가 도메인이 바뀔 때 같은 파일로 재생성하기 때문이다
+# (docker/oss-domain-apply.sh 의 compose_recreate) — 손으로 띄운 것과 재생성한 것이 같아야 한다.
+#
+# ── 왜 필요한가 ──────────────────────────────────────────────────────────────
+#
+# base 의 mmf-core / mmf-ext-ros2 는 nvidia GPU 를 예약한다. 151 의 docker 에는 그 device
+# driver 가 없어(실측 2026-10-27: Runtimes = runc 뿐) 그대로 두면 컨테이너 생성이 거부된다:
+#
+#   Error response from daemon: could not select device driver "nvidia" with capabilities: [[gpu]]
+#
+# `devices: []` 로는 지워지지 않는다(compose 가 빈 시퀀스를 "미설정"으로 본다) — `!reset` 이
+# 공식 문법이다(Compose 2.24+). docker-compose-agl-board.override.yaml 의 mmf-ext-agl 과 같은 수법.
+#
+# docker-compose-nogpu.override.yaml 을 쓰지 않는 이유: 그 파일은 SiLS rig 용이라 core 에 저장소
+# 상대경로(../build_environment/...)의 DDS 프로파일을 마운트한다. 보드에는 그 경로가 없다.
+#
+# ── 무엇을 바꾸지 않는가 ────────────────────────────────────────────────────
+#
+# 도메인·이미지·볼륨·k3s 설정은 base 그대로다. 보드별 값은 env 파일에서 온다:
+#   CORE_IMG / EXTROS2_IMG     이미지 (비우면 :latest)
+#   SAVED_REGISTRY_BACKUP      서비스 목록 디렉토리 (→ 컨테이너 /config)
+#   OSS_KUBECONFIG             autoware 를 k3s 로 돌리는 보드만 (/config/adsw-observer.kubeconfig)
+#   OSS_WORKLOAD_MODE          보드 기본 모드 — 런처 Settings 가 고른 모드(/opt/mmf/config/domain.env 의 OSS_WORKLOAD_MODE)가 이긴다
+#   OTAM_SERVER_URL / OTAM_SERVER_TOKEN   OTA(ArgoCD) 접속 — 토큰은 저장소에 두지 않는다
+#
+# 로그 로테이션도 base 와 같은 값으로 다시 둔다 — 보드에 오래된 base 사본이 깔려 있어도 재생성할
+# 때마다 상한이 걸리게 (agl-board override 와 같은 이유, 2026-12-15).
+x-board-logging: &board-logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "5"
+services:
+  mmf-core:
+    deploy: !reset null
+    logging: *board-logging
+  mmf-ext-ros2:
+    deploy: !reset null
+    logging: *board-logging

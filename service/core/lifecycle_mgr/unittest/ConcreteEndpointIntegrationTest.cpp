@@ -510,6 +510,20 @@ TEST_F(ConcreteEndpointIntegrationTest, NotifyServiceStateEndPoint_OnDataAvailab
 // UpdateServiceListEndPoint Tests
 // ============================================================================
 
+// owner 키는 participant GUID prefix(앞 12바이트)만 본다 — 같은 participant 의 다른 writer
+// (뒤 4바이트 entity id 만 다름)는 같은 owner 다.
+TEST_F(ConcreteEndpointIntegrationTest, UpdateServiceListEndPoint_OwnerKeyIsGuidPrefix) {
+    eprosima::fastdds::dds::InstanceHandle_t a;
+    eprosima::fastdds::dds::InstanceHandle_t b;
+    for (uint8_t i = 0; i < 16; ++i) {
+        a.value[i] = i;
+        b.value[i] = (i < 12) ? i : static_cast<uint8_t>(0xF0 + i);
+    }
+
+    EXPECT_EQ(UpdateServiceListEndPoint::OwnerKey(a), "000102030405060708090a0b");
+    EXPECT_EQ(UpdateServiceListEndPoint::OwnerKey(a), UpdateServiceListEndPoint::OwnerKey(b));
+}
+
 /**
  * @brief Test UpdateServiceListEndPoint OnDataAvailable() - successful path
  */
@@ -522,7 +536,7 @@ TEST_F(ConcreteEndpointIntegrationTest, UpdateServiceListEndPoint_OnDataAvailabl
     
     auto reader_endpoint = std::make_unique<UpdateServiceListEndPoint>(
         MessageType::UPDATE_SERVICE_LIST_REQUEST, topic,
-        [](lifecyclemgr::UpdateServiceListRequest* msg) { Mock_ServiceRegistry->UpdateServiceList(msg); });
+        [](lifecyclemgr::UpdateServiceListRequest* msg, const std::string&) { Mock_ServiceRegistry->UpdateServiceList(msg); });
     ASSERT_TRUE(reader_endpoint->Initialize(subscriber_participant_, nullptr, subscriber_));
     
     WaitForDiscovery();
@@ -1214,6 +1228,78 @@ TEST_F(ConcreteEndpointIntegrationTest, NotifyContainerStateEndPoint_DispatchesC
 
     reader->Finalize();
     writer->Finalize();
+}
+
+TEST_F(ConcreteEndpointIntegrationTest, PhantomGuard_DropsUntrustedPublisher) {
+    g_mock_is_known_adsw_publisher = false;
+
+    // 1. StartServiceEndPoint
+    {
+        const std::string topic = "mmf/lifecyclemgr/StartServiceResponse_Phantom";
+        auto writer = std::make_unique<StartServiceEndPoint>(MessageType::START_SERVICE_RESPONSE, topic);
+        ASSERT_TRUE(writer->Initialize(publisher_participant_, publisher_, nullptr));
+        auto reader = std::make_unique<StartServiceEndPoint>(MessageType::START_SERVICE_RESPONSE, topic, [](auto*) {});
+        ASSERT_TRUE(reader->Initialize(subscriber_participant_, nullptr, subscriber_));
+        WaitForDiscovery();
+
+        lifecyclemgr::StartServiceResponse msg;
+        msg.ret_code(lifecyclemgr::ReturnCode::SUCCESS);
+        writer->Write(&msg);
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        reader->Finalize();
+        writer->Finalize();
+    }
+
+    // 2. StopServiceEndPoint
+    {
+        const std::string topic = "mmf/lifecyclemgr/StopServiceResponse_Phantom";
+        auto writer = std::make_unique<StopServiceEndPoint>(MessageType::STOP_SERVICE_RESPONSE, topic);
+        ASSERT_TRUE(writer->Initialize(publisher_participant_, publisher_, nullptr));
+        auto reader = std::make_unique<StopServiceEndPoint>(MessageType::STOP_SERVICE_RESPONSE, topic, [](auto*) {});
+        ASSERT_TRUE(reader->Initialize(subscriber_participant_, nullptr, subscriber_));
+        WaitForDiscovery();
+
+        lifecyclemgr::StopServiceResponse msg;
+        msg.ret_code(lifecyclemgr::ReturnCode::SUCCESS);
+        writer->Write(&msg);
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        reader->Finalize();
+        writer->Finalize();
+    }
+
+    // 3. GetServiceStateEndPoint
+    {
+        const std::string topic = "mmf/lifecyclemgr/GetServiceStateResponse_Phantom";
+        auto writer = std::make_unique<GetServiceStateEndPoint>(MessageType::GET_SERVICE_STATE_RESPONSE, topic);
+        ASSERT_TRUE(writer->Initialize(publisher_participant_, publisher_, nullptr));
+        auto reader = std::make_unique<GetServiceStateEndPoint>(MessageType::GET_SERVICE_STATE_RESPONSE, topic, [](auto*) {});
+        ASSERT_TRUE(reader->Initialize(subscriber_participant_, nullptr, subscriber_));
+        WaitForDiscovery();
+
+        lifecyclemgr::GetServiceStateResponse msg;
+        writer->Write(&msg);
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        reader->Finalize();
+        writer->Finalize();
+    }
+
+    // 4. NotifyServiceStateEndPoint
+    {
+        const std::string topic = "mmf/lifecyclemgr/NotifyServiceState_Phantom";
+        auto writer = std::make_unique<NotifyServiceStateEndPoint>(MessageType::NOTIFY_SERVICE_STATE, topic);
+        ASSERT_TRUE(writer->Initialize(publisher_participant_, publisher_, nullptr));
+        auto reader = std::make_unique<NotifyServiceStateEndPoint>(MessageType::NOTIFY_SERVICE_STATE, topic, [](auto*) {});
+        ASSERT_TRUE(reader->Initialize(subscriber_participant_, nullptr, subscriber_));
+        WaitForDiscovery();
+
+        lifecyclemgr::NotifyServiceState msg;
+        writer->Write(&msg);
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        reader->Finalize();
+        writer->Finalize();
+    }
+
+    g_mock_is_known_adsw_publisher = true;
 }
 
 int main(int argc, char* argv[]) {

@@ -1,0 +1,21 @@
+#ifndef __carla_msgs__msg__CarlaEgoVehicleStatus__idl__
+#define __carla_msgs__msg__CarlaEgoVehicleStatus__idl__
+
+#include "std_msgs/msg/Header.idl"
+#include "geometry_msgs/msg/Accel.idl"
+#include "geometry_msgs/msg/Quaternion.idl"
+#include "carla_msgs/msg/CarlaEgoVehicleControl.idl"
+
+module carla_msgs {
+  module msg {
+    struct CarlaEgoVehicleStatus {
+      std_msgs::msg::Header header;
+      float velocity;
+      geometry_msgs::msg::Accel acceleration;
+      geometry_msgs::msg::Quaternion orientation;
+      carla_msgs::msg::CarlaEgoVehicleControl control;
+    };
+  };
+};
+
+#endif

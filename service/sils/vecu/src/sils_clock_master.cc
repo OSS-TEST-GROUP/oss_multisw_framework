@@ -12,8 +12,9 @@
 // TickCompletes within --tick-timeout-ms is a hard abort (tick_timeout), which
 // evaluate.py flags as a determinism break.
 //
-// Control plane shares the run's DDS domain (§12.1) -- VISS_DDS_DOMAIN_ID, same as
-// the vECU probes. run_id from SILS_RUN_ID.
+// Control plane shares the run's DDS domain (§12.1) -- resolved via
+// sils::ResolveDomainId() (SILS_DOMAIN_ID -> DDS_DOMAIN_ID -> ROS_DOMAIN_ID -> 0).
+// run_id from SILS_RUN_ID.
 
 #include <atomic>
 #include <chrono>
@@ -127,11 +128,7 @@ int main(int argc, char** argv) {
     const int startup_timeout_ms = ArgInt(argc, argv, "--startup-timeout-ms", 10000);
     const long long dt_ns = static_cast<long long>(dt_ms) * 1000000LL;
 
-    int domain_id = 0;
-    const std::string denv = GetEnvOr("VISS_DDS_DOMAIN_ID", "");
-    if (!denv.empty()) {
-        try { domain_id = std::stoi(denv); } catch (...) {}
-    }
+    const int domain_id = sils::ResolveDomainId();
 
     DomainParticipantQos pqos;
     sils::ApplySilsParticipantQos(pqos);   // see sils_participant_qos.hpp

@@ -5,6 +5,10 @@
 #include "otam_common/otam_dds_impl.h"  // For OtamDdsParticipant::Shutdown
 
 #include <stdexcept> // For std::runtime_error
+#include <cstdlib>
+#include <iostream>
+#include <string>
+#include <unistd.h>
 
 // Global environment: tear down the shared FastDDS DomainParticipant after
 // RUN_ALL_TESTS() returns but before static destructors fire. This avoids a
@@ -134,7 +138,23 @@ TEST_F(OtamMainTest, StopHandlesErrorButDoesNotReportToDiagnosticService) {
   otam_main.Stop();
 }
 
+// 시험용 DDS 도메인으로 격리한다 (2026-12-15).
+// 기본 도메인 0 에는 개발 PC·CI 에이전트에서 돌고 있는 실제 MMF(lifecycle_mgr·OtaManager)가 있을 수
+// 있다. 같은 네트워크(docker bridge 포함)의 진짜 lifecycle_mgr 가 시험이 보낸 SetServiceModeRequest 에
+// 응답해, 시험이 직접 넣는 응답보다 먼저 pending 요청을 가져가 F013_*/F010_*/QA_* 가 0ms 로 간헐
+// 실패했다(25 회 중 7 회 → 네트워크 격리 시 0 회). 명시한 값(MMF_DDS_DOMAIN_ID / DDS_DOMAIN_ID)은 존중.
+// pid 를 섞어 같은 호스트에서 동시에 도는 시험끼리도 덜 겹치게 한다. 도메인 상한 232.
+static void IsolateDdsDomainForTests() {
+  if (std::getenv("MMF_DDS_DOMAIN_ID") != nullptr || std::getenv("DDS_DOMAIN_ID") != nullptr) {
+    return;
+  }
+  const std::string domain = std::to_string(150 + (::getpid() % 80));
+  ::setenv("DDS_DOMAIN_ID", domain.c_str(), 0);
+  std::cout << "[otam_main_tests] DDS_DOMAIN_ID=" << domain << " (test isolation)" << std::endl;
+}
+
 int main(int argc, char **argv) {
+  IsolateDdsDomainForTests();  // participant 가 처음 만들어지기 전에
   ::testing::InitGoogleMock(&argc, argv);
   // GTest takes ownership of the Environment pointer.
   ::testing::AddGlobalTestEnvironment(new DdsShutdownEnv());

@@ -1,0 +1,26 @@
+# VISS(vehicle_info_mgr) TLS 인증서 폴더만 mmf-core 에 붙이는 compose 오버라이드 — HTTPS/WSS 를 쓰는 보드만 더한다.
+#
+#   docker compose -f docker-compose-integration.yaml \
+#                  [-f docker-compose-ros2-board.override.yaml] \
+#                  -f docker-compose-viss-tls.override.yaml \
+#                  up -d mmf-core
+#
+# 왜 폴더 하나만인가: 인증서(특히 key.pem)는 개인키라 저장소·이미지에 넣지 않는다
+# (service/core/vehicle_info_mgr/config/security/README.md). VISS 는 server.json 의
+# security/cert.pem·security/key.pem 을 설정 폴더(/oss/bin/config) 기준으로 찾으므로, 그 폴더의
+# security/ 만 붙인다. 이미지의 security/ 에는 README 뿐이라 가려지는 것이 없고, 다른 설정
+# (forest/server.json 등)은 이미지 것을 그대로 쓴다 — 설정 폴더 통째로 덮으면 이미지 갱신이 가려진다.
+#
+# 호스트 준비 (통합 가이드 Step 2.2.0):
+#   sudo install -d -o 1000 -g 1000 -m 700 /opt/mmf/viss/security
+#   install -o 1000 -g 1000 -m 644 cert.pem /opt/mmf/viss/security/
+#   install -o 1000 -g 1000 -m 600 key.pem  /opt/mmf/viss/security/     # core 는 uid 1000 으로 돈다
+#
+# 이 파일이 없으면 VISS 는 인증서 없이 뜬다 — gRPC(5443)는 동작, HTTPS(7443)/WSS(7444)는 안 뜬다.
+# WSS 포트는 7444 다 — 옛 기본값 6443 은 k3s API 서버와 충돌해 바꿨다.
+#
+# oss-domain-apply 는 compose 디렉토리에 이 파일이 있으면 재생성에도 함께 쓴다(compose_recreate).
+services:
+  mmf-core:
+    volumes:
+      - ${VISS_SECURITY_DIR:-/opt/mmf/viss/security}:/oss/bin/config/security:ro

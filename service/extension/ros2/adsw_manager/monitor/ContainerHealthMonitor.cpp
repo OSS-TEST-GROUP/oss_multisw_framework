@@ -173,6 +173,8 @@ void ContainerHealthMonitor::PollOnce() {
         auto containers = container_ctrl->GetAllContainers();
         for (const auto& container : containers) {
             const std::string& name = container->GetName();
+            // k3s 우선 · docker 대체 — 상태를 읽기 전에 조정한다 (대체가 없으면 아무것도 안 한다)
+            container_ctrl->ReconcileFallback(name);
             bool is_running = container_ctrl->IsContainerRunning(name);
             int32_t exit_code = is_running ? 0 : container_ctrl->GetContainerExitCode(name);
 

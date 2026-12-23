@@ -241,3 +241,143 @@ TEST(OtacManagerServiceStopTest, Stop_DoesNothingWhenParticipantIsNull) {
     OtacManagerService svc{nullptr};
     EXPECT_NO_THROW(svc.Stop());
 }
+// ============================================================================
+// Initialize() 가 연결하는 수신 콜백 3종
+// ============================================================================
+//
+// 위 Initialize 테스트는 DDS 객체가 만들어졌는지만 본다. 그래서 Initialize() 안에서
+// SetOnMessage 로 등록되는 람다 3개는 한 번도 실행되지 않았고, OtacManagerService.cpp
+// 의 펑션 커버리지가 8/11(72.7%) 에 묶여 있었다. 여기서는 저장된 콜백을 직접 호출해
+// "수신 → 핸들러 위임" 배선을 확인한다. (agl 판 동일 테스트와 짝)
+//
+// 정리 순서 주의: DDS 멤버를 먼저 reset 한 뒤 Stop() 을 부른다. 반대로 하면 이미
+// 삭제한 participant 를 멤버 소멸자가 다시 만진다.
+
+#define private public
+#define protected public
+#include "common/OtacManagerDdsImpl.hpp"
+#undef private
+#undef protected
+
+namespace {
+
+void TearDownInitializedService(OtacManagerService& svc) {
+    svc.registration_dds_.reset();
+    svc.registration_response_dds_.reset();
+    svc.manager_ready_dds_.reset();
+    svc.update_status_dds_.reset();
+    svc.Stop();
+}
+
+OtacManagerDdsImpl* AsImpl(const std::unique_ptr<DdsAbstraction>& p) {
+    return dynamic_cast<OtacManagerDdsImpl*>(p.get());
+}
+
+}  // namespace
+
+TEST(OtacManagerServiceCallbacks, Initialize_WiresReceiveCallbacks) {
+    std::shared_ptr<OtacStatusStore> store{nullptr};
+    OtacManagerService svc{store};
+    ASSERT_TRUE(svc.Initialize());
+
+    // 등록 채널은 write 전용이라 콜백이 없다. 나머지 셋만 있어야 한다.
+    ASSERT_NE(nullptr, AsImpl(svc.registration_response_dds_));
+    ASSERT_NE(nullptr, AsImpl(svc.manager_ready_dds_));
+    ASSERT_NE(nullptr, AsImpl(svc.update_status_dds_));
+    EXPECT_TRUE(static_cast<bool>(AsImpl(svc.registration_response_dds_)->on_message_));
+    EXPECT_TRUE(static_cast<bool>(AsImpl(svc.manager_ready_dds_)->on_message_));
+    EXPECT_TRUE(static_cast<bool>(AsImpl(svc.update_status_dds_)->on_message_));
+
+    TearDownInitializedService(svc);
+}
+
+TEST(OtacManagerServiceCallbacks, RegistrationResponseCallback_DelegatesToHandler) {
+    std::shared_ptr<OtacStatusStore> store{nullptr};   // null 이면 client_name 필터 통과
+    OtacManagerService svc{store};
+    ASSERT_TRUE(svc.Initialize());
+
+    auto* impl = AsImpl(svc.registration_response_dds_);
+    ASSERT_NE(nullptr, impl);
+    ASSERT_TRUE(static_cast<bool>(impl->on_message_));
+
+    auto resp = std::make_shared<otamanager::SetOtaClientRegistrationResponse>();
+    resp->client_id(4321);
+    SampleInfo info;
+
+    testing::internal::CaptureStdout();
+    impl->on_message_(resp, info);
+    const std::string out = testing::internal::GetCapturedStdout();
+
+    EXPECT_NE(std::string::npos, out.find("Client id: 4321"));
+
+    TearDownInitializedService(svc);
+}
+
+// OnManagerReady / OnAppUpdateStatus 는 status_store_ 를 널 가드 없이 역참조하므로
+// 실제 저장소가 필요하다. Start() 를 부르지 않아 writer 가 없어 발행은 false 로 끝난다.
+TEST(OtacManagerServiceCallbacks, ManagerReadyCallback_DelegatesToHandler) {
+    auto store = std::make_shared<::testing::NiceMock<MockOtacStatusStore>>();
+    ON_CALL(*store, GetAppNameList())
+        .WillByDefault(Return(std::vector<std::string>{"nav_app"}));
+    OtacManagerService svc{store};
+    ASSERT_TRUE(svc.Initialize());
+
+    auto* impl = AsImpl(svc.manager_ready_dds_);
+    ASSERT_NE(nullptr, impl);
+
+    auto msg = std::make_shared<otamanager::NotifyOtaManagerReady>();
+    SampleInfo info;
+    EXPECT_NO_THROW(impl->on_message_(msg, info));
+
+    TearDownInitializedService(svc);
+}
+
+TEST(OtacManagerServiceCallbacks, AppUpdateStatusCallback_DelegatesToHandler) {
+    auto store = std::make_shared<::testing::NiceMock<MockOtacStatusStore>>();
+    OtacManagerService svc{store};
+    ASSERT_TRUE(svc.Initialize());
+
+    auto* impl = AsImpl(svc.update_status_dds_);
+    ASSERT_NE(nullptr, impl);
+
+    auto msg = std::make_shared<otamanager::NotifyAppUpdateStatus>();
+    msg->app_name("nav_app");
+    SampleInfo info;
+    EXPECT_NO_THROW(impl->on_message_(msg, info));
+
+    TearDownInitializedService(svc);
+}
+
+// ── 등록 응답의 client_name 필터 ─────────────────────────────────────────────
+// 응답은 공유 토픽에 브로드캐스트되므로 남의 응답이 섞인다. 내 것이 아니면 버린다.
+TEST_F(OtacManagerServiceTest, OnClientRegistrationResponse_ForeignClientName_Ignored) {
+    auto store = new MockOtacStatusStore();   // GetClientName() 기본값
+    svc_.status_store_ = std::shared_ptr<OtacStatusStore>(
+        store, [](OtacStatusStore* p){ delete static_cast<MockOtacStatusStore*>(p); });
+
+    otamanager::SetOtaClientRegistrationResponse resp;
+    resp.client_id(9999);
+    resp.client_name("some_other_client");
+
+    testing::internal::CaptureStdout();
+    svc_.OnClientRegistrationResponse(resp);
+    const std::string out = testing::internal::GetCapturedStdout();
+
+    EXPECT_EQ(std::string::npos, out.find("Client id:"));
+}
+
+TEST_F(OtacManagerServiceTest, OnClientRegistrationResponse_OwnClientName_Accepted) {
+    auto store = new MockOtacStatusStore();
+    svc_.status_store_ = std::shared_ptr<OtacStatusStore>(
+        store, [](OtacStatusStore* p){ delete static_cast<MockOtacStatusStore*>(p); });
+
+    otamanager::SetOtaClientRegistrationResponse resp;
+    resp.client_id(4242);
+    resp.client_name(store->GetClientName());
+
+    testing::internal::CaptureStdout();
+    svc_.OnClientRegistrationResponse(resp);
+    const std::string out = testing::internal::GetCapturedStdout();
+
+    EXPECT_NE(std::string::npos, out.find("Client id: 4242"));
+}

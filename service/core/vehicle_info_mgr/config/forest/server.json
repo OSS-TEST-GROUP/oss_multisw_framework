@@ -175,7 +175,7 @@
                     "children": {
                       "PortNum": {
                         "datatype": "uint32",
-                        "default": 6443,
+                        "default": 7444,
                         "description": "Websocket protocol port number for the primary payload format.",
                         "type": "attribute"
                       },

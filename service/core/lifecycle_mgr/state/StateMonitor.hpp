@@ -21,7 +21,7 @@ namespace lifecycle_manager {
 
 class StateMonitor : public ManagerBase {
   public:
-    StateMonitor(LifecycleManager& lifecycle);
+    explicit StateMonitor(LifecycleManager& lifecycle);
     ~StateMonitor() override;
 
     bool Start();

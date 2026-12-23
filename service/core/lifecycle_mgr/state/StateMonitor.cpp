@@ -62,9 +62,7 @@ void StateMonitor::SetUpdateStateFlag(const std::shared_ptr<Service>& service) {
 void StateMonitor::ClearUpdateStateFlag(const std::shared_ptr<Service>& service) {
     std::lock_guard<std::mutex> lock_guard(lock_mutex_);
 
-    if (udpated_service_list_.find(service) != udpated_service_list_.end()) {
-        udpated_service_list_.erase(service);
-    }
+    udpated_service_list_.erase(service);
 }
 
 bool StateMonitor::GetUpdateStateFlag(const std::shared_ptr<Service>& service) {
@@ -92,13 +90,12 @@ void StateMonitor::NotifyLifecycleDiagnosticInfo(bool all){
     std::lock_guard<std::mutex> publish_guard(publish_mutex_);
 
     std::shared_ptr<DDSTransmitter> transmitter = GetTransmitter();
-    int32_t running_cnt = 0;
-
     diag_report_.service_list().clear();
     diag_report_.is_started() = true;
 
     if (transmitter != nullptr)
     {
+        int32_t running_cnt = 0;
         std::shared_ptr<ServiceRegistry> registry = GetRegistry();
         // GetServiceNum() 은 uint64_t, IDL 필드는 int32_t 다. 등록 서비스 수라
         // 축소가 문제되지 않는다.
@@ -227,6 +224,9 @@ void StateMonitor::RequestGetState(){
             for (auto& group : groups){
                 std::vector<std::string> list = registry->GetServicesNameByGroup(group);                
                 get_request_.service_list().clear();
+                if (list.empty()) {
+                    continue;
+                }
 
                 const std::string& name = list.front();
                 auto svc = registry->GetService(name);
@@ -238,8 +238,8 @@ void StateMonitor::RequestGetState(){
                 get_request_.mw_type() = TypeConvert::ToMwType(svc->GetMwType()); 
                 // get_request_.mw_type() = registry->GetService(list.front())->GetMwType();
 
-                for( auto svc = list.begin(); svc != list.end(); ++svc ){
-                    get_request_.service_list().push_back(*svc);
+                for (const auto& service_item : list) {
+                    get_request_.service_list().push_back(service_item);
                 }
                 get_request_.is_all_service() = false;
 

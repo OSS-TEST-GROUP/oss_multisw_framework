@@ -1,0 +1,55 @@
+# adsw-observer — ext-ros2 의 adsw_manager 가 k3s 워크로드 상태를 **읽기만** 하는 계정.
+#
+# ⚠️ ArgoCD Application 이 아니다. deploy/k3s/ 아래의 다른 디렉토리(autoware-*)는 각각 ArgoCD 가
+#    sync 하는 앱이지만, 이 파일은 클러스터 프로비저닝이다 — scripts/adsw-observer-kubeconfig.sh 가
+#    server 노드의 admin 권한으로 적용하고, 이 계정의 토큰으로 kubeconfig 를 만든다.
+#
+# 권한은 adsw 네임스페이스로 한정하고 쓰기·exec 는 주지 않는다. lfc_monitor 가 k3s 파티션의 상태를
+# 보게 하는 것이 목적이고(observe_only), 시작·정지·업데이트는 ArgoCD(OTA)와 autoware-map.sh 가 맡는다.
+# admin kubeconfig(/etc/rancher/k3s/k3s.yaml)를 ext-ros2 에 마운트하지 않기 위한 계정이다 — 그 컨테이너는
+# 인증 없는 rosbridge(ws)를 연다.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: adsw-observer
+  namespace: adsw
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: adsw-observer
+  namespace: adsw
+rules:
+  # Deployment 상태(readyReplicas/replicas) — ContainerController::K3sDeploymentStatus
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch"]
+  # Pod 종료 코드(라벨로 조회)와 로그 — GetContainerExitCode / GetContainerLogs
+  - apiGroups: [""]
+    resources: ["pods", "pods/log"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: adsw-observer
+  namespace: adsw
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: adsw-observer
+subjects:
+  - kind: ServiceAccount
+    name: adsw-observer
+    namespace: adsw
+---
+# 만료 없는 토큰. k8s 1.24+ 는 ServiceAccount 에 토큰 Secret 을 자동으로 만들지 않으므로 명시한다.
+# 회수: 이 Secret 을 지우면 토큰이 즉시 무효가 된다.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: adsw-observer-token
+  namespace: adsw
+  annotations:
+    kubernetes.io/service-account.name: adsw-observer
+type: kubernetes.io/service-account-token

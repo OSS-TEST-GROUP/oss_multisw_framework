@@ -234,6 +234,257 @@ TEST_F(UpdateServiceListTest, ReRegistrationUpdatesInPlace) {
     EXPECT_EQ(svc->GetContainerName(), "db") << "컨테이너 재배치가 반영되지 않았다";
 }
 
+// ── 목록에서 빠진 서비스 정리 ───────────────────────────────────────────────
+//
+// adsw_manager 는 매번 전체 목록을 보낸다. 빠진 서비스를 남겨 두면 lifecycle_mgr 이
+// 응답 없는 서비스를 계속 묻고, RUNNING 이 아니라서 "At least one service is not alive"
+// 진단 경고가 영구히 났다 (223 보드 autoware-* 잔존, 2026-12).
+
+TEST_F(UpdateServiceListTest, ServiceMissingFromNextFullListIsRemoved) {
+    lifecyclemgr::UpdateServiceListRequest first;
+    first.service_list({MakeWireService("alpha"), MakeWireService("beta"),
+                        MakeWireService("gamma")});
+    ASSERT_TRUE(reg_->UpdateServiceList(&first));
+    ASSERT_EQ(reg_->GetServiceNum(), 3u);
+    const std::string group = reg_->GetGroupList().front();
+
+    lifecyclemgr::UpdateServiceListRequest second;
+    second.service_list({MakeWireService("alpha")});
+    ASSERT_TRUE(reg_->UpdateServiceList(&second));
+
+    EXPECT_EQ(reg_->GetServiceNum(), 1u);
+    EXPECT_EQ(reg_->GetService("beta"), nullptr);
+    EXPECT_EQ(reg_->GetService("gamma"), nullptr);
+    EXPECT_EQ(reg_->GetServicesNameByGroup(group),
+              std::vector<std::string>{"alpha"})
+        << "그룹에 지운 서비스 이름이 남았다 — StateMonitor 가 계속 묻는다";
+}
+
+TEST_F(UpdateServiceListTest, OtherAdswGroupIsNotPruned) {
+    // 두 adsw_manager(예: ros2·agl) 가 겹치지 않는 목록을 보내면 그룹이 둘이다.
+    lifecyclemgr::UpdateServiceListRequest ros2;
+    ros2.service_list({MakeWireService("alpha")});
+    ASSERT_TRUE(reg_->UpdateServiceList(&ros2));
+
+    lifecyclemgr::UpdateServiceListRequest agl;
+    agl.service_list({MakeWireService("gamma")});
+    ASSERT_TRUE(reg_->UpdateServiceList(&agl));
+    ASSERT_EQ(reg_->GetGroupList().size(), 2u);
+
+    // ros2 쪽 재전송이 agl 쪽 서비스를 지우면 안 된다.
+    ASSERT_TRUE(reg_->UpdateServiceList(&ros2));
+
+    EXPECT_EQ(reg_->GetServiceNum(), 2u);
+    EXPECT_NE(reg_->GetService("gamma"), nullptr);
+}
+
+TEST_F(UpdateServiceListTest, EmptyListDoesNotPrune) {
+    lifecyclemgr::UpdateServiceListRequest first;
+    first.service_list({MakeWireService("alpha")});
+    ASSERT_TRUE(reg_->UpdateServiceList(&first));
+
+    // 빈 목록은 어느 그룹 것인지 알 수 없으니 아무것도 지우지 않는다.
+    lifecyclemgr::UpdateServiceListRequest empty;
+    ASSERT_TRUE(reg_->UpdateServiceList(&empty));
+
+    EXPECT_NE(reg_->GetService("alpha"), nullptr);
+}
+
+TEST_F(UpdateServiceListTest, PrunedServiceCanBeRegisteredAgain) {
+    lifecyclemgr::UpdateServiceListRequest both;
+    both.service_list({MakeWireService("alpha"), MakeWireService("beta")});
+    ASSERT_TRUE(reg_->UpdateServiceList(&both));
+
+    lifecyclemgr::UpdateServiceListRequest only_alpha;
+    only_alpha.service_list({MakeWireService("alpha")});
+    ASSERT_TRUE(reg_->UpdateServiceList(&only_alpha));
+    ASSERT_EQ(reg_->GetService("beta"), nullptr);
+
+    ASSERT_TRUE(reg_->UpdateServiceList(&both));
+    EXPECT_EQ(reg_->GetServiceNum(), 2u);
+    EXPECT_EQ(reg_->GetGroupList().size(), 1u);
+}
+
+TEST_F(UpdateServiceListTest, PruneGroupDropsGroupWhenEmpty) {
+    lifecyclemgr::UpdateServiceListRequest req;
+    req.service_list({MakeWireService("alpha")});
+    ASSERT_TRUE(reg_->UpdateServiceList(&req));
+    const std::string group = reg_->GetGroupList().front();
+
+    auto removed = reg_->PruneGroup(group, {});
+
+    EXPECT_EQ(removed, std::vector<std::string>{"alpha"});
+    EXPECT_EQ(reg_->GetServiceNum(), 0u);
+    EXPECT_TRUE(reg_->GetGroupList().empty())
+        << "빈 그룹이 남으면 StateMonitor::RequestGetState 가 front() 를 읽는다";
+}
+
+TEST_F(UpdateServiceListTest, RemoveServiceAlsoLeavesItsGroup) {
+    lifecyclemgr::UpdateServiceListRequest req;
+    req.service_list({MakeWireService("alpha"), MakeWireService("beta")});
+    ASSERT_TRUE(reg_->UpdateServiceList(&req));
+    const std::string group = reg_->GetGroupList().front();
+
+    reg_->RemoveService("beta");
+
+    EXPECT_EQ(reg_->GetServicesNameByGroup(group),
+              std::vector<std::string>{"alpha"});
+    EXPECT_EQ(reg_->GetServiceNumInGroup(group), 1u);
+}
+
+// ── 보낸 participant(owner) 기준 정리 ───────────────────────────────────────
+//
+// 223 보드 실제 사례: ros2 adsw_manager 의 목록이 {autoware-*} 에서 빈 목록으로 바뀌었다.
+// 빈 목록은 이름으로 그룹을 찾을 수 없어서 owner 로 찾아야 한다. adsw 가 재시작하면
+// participant 가 바뀌므로, 끊긴 owner 의 그룹은 새 owner 가 등록할 때 정리한다.
+
+TEST_F(UpdateServiceListTest, EmptyListFromSameOwnerClearsItsGroup) {
+    lifecyclemgr::UpdateServiceListRequest full;
+    full.service_list({MakeWireService("autoware-perception"),
+                       MakeWireService("autoware-decision"),
+                       MakeWireService("autoware-control")});
+    ASSERT_TRUE(reg_->UpdateServiceListFrom(&full, "ros2"));
+    ASSERT_EQ(reg_->GetServiceNum(), 3u);
+
+    lifecyclemgr::UpdateServiceListRequest empty;
+    ASSERT_TRUE(reg_->UpdateServiceListFrom(&empty, "ros2"));
+
+    EXPECT_EQ(reg_->GetServiceNum(), 0u);
+    EXPECT_TRUE(reg_->GetGroupList().empty());
+}
+
+TEST_F(UpdateServiceListTest, EmptyListFromOtherOwnerKeepsGroup) {
+    lifecyclemgr::UpdateServiceListRequest agl;
+    agl.service_list({MakeWireService("hmi_launcher")});
+    ASSERT_TRUE(reg_->UpdateServiceListFrom(&agl, "agl"));
+
+    lifecyclemgr::UpdateServiceListRequest empty;
+    ASSERT_TRUE(reg_->UpdateServiceListFrom(&empty, "ros2"));
+
+    EXPECT_NE(reg_->GetService("hmi_launcher"), nullptr)
+        << "다른 adsw 의 빈 목록이 agl 쪽 서비스를 지웠다";
+}
+
+TEST_F(UpdateServiceListTest, EmptyListFromUnknownOwnerCreatesNoGroup) {
+    lifecyclemgr::UpdateServiceListRequest empty;
+    ASSERT_TRUE(reg_->UpdateServiceListFrom(&empty, "ros2"));
+    ASSERT_TRUE(reg_->UpdateServiceListFrom(&empty, "ros2"));
+
+    EXPECT_TRUE(reg_->GetGroupList().empty()) << "빈 목록마다 빈 그룹이 생겼다";
+}
+
+TEST_F(UpdateServiceListTest, GoneOwnerIsKeptUntilAReplacementRegisters) {
+    lifecyclemgr::UpdateServiceListRequest full;
+    full.service_list({MakeWireService("autoware-control")});
+    ASSERT_TRUE(reg_->UpdateServiceListFrom(&full, "ros2-old"));
+
+    // adsw 가 죽기만 한 동안은 남겨 둔다 — "not alive" 진단은 사실이다.
+    reg_->MarkOwnerGone("ros2-old");
+    EXPECT_NE(reg_->GetService("autoware-control"), nullptr);
+
+    // 재시작한 adsw(새 participant) 가 빈 목록으로 등록하면 옛 그룹을 정리한다.
+    lifecyclemgr::UpdateServiceListRequest empty;
+    ASSERT_TRUE(reg_->UpdateServiceListFrom(&empty, "ros2-new"));
+
+    EXPECT_EQ(reg_->GetService("autoware-control"), nullptr);
+    EXPECT_EQ(reg_->GetServiceNum(), 0u);
+    EXPECT_TRUE(reg_->GetGroupList().empty());
+}
+
+TEST_F(UpdateServiceListTest, ReplacementOnlyClearsGoneOwners) {
+    lifecyclemgr::UpdateServiceListRequest ros2;
+    ros2.service_list({MakeWireService("autoware-control")});
+    ASSERT_TRUE(reg_->UpdateServiceListFrom(&ros2, "ros2-old"));
+    lifecyclemgr::UpdateServiceListRequest agl;
+    agl.service_list({MakeWireService("hmi_launcher")});
+    ASSERT_TRUE(reg_->UpdateServiceListFrom(&agl, "agl"));
+
+    reg_->MarkOwnerGone("ros2-old");
+    lifecyclemgr::UpdateServiceListRequest empty;
+    ASSERT_TRUE(reg_->UpdateServiceListFrom(&empty, "ros2-new"));
+
+    EXPECT_EQ(reg_->GetService("autoware-control"), nullptr);
+    EXPECT_NE(reg_->GetService("hmi_launcher"), nullptr)
+        << "살아 있는 agl adsw 의 서비스까지 지웠다";
+}
+
+TEST_F(UpdateServiceListTest, RestartWithSameServicesKeepsThem) {
+    lifecyclemgr::UpdateServiceListRequest ros2;
+    ros2.service_list({MakeWireService("alpha")});
+    ASSERT_TRUE(reg_->UpdateServiceListFrom(&ros2, "ros2-old"));
+    auto alpha = reg_->GetService("alpha");
+
+    // 재시작한 adsw 가 같은 목록을 보낸다. 새 owner 등록 시 옛 그룹이 정리되더라도 곧바로
+    // 다시 등록돼야 한다.
+    reg_->MarkOwnerGone("ros2-old");
+    ASSERT_TRUE(reg_->UpdateServiceListFrom(&ros2, "ros2-new"));
+
+    EXPECT_NE(reg_->GetService("alpha"), nullptr);
+    EXPECT_EQ(reg_->GetServiceNum(), 1u);
+    EXPECT_EQ(reg_->GetGroupList().size(), 1u);
+}
+
+// ── writer 매칭 이벤트만으로 정리 ───────────────────────────────────────────
+//
+// ros2 adsw_manager 는 서비스가 0개면 UpdateServiceListRequest 를 아예 보내지 않는다
+// (HasRecoveryChanged 가 false). 223 보드에서 재시작한 adsw 가 목록을 한 번도 보내지 않아
+// 옛 그룹이 남았다 — writer 매칭(OwnerAppeared)·해제(MarkOwnerGone)로 판단해야 한다.
+
+TEST_F(UpdateServiceListTest, ReplacementThatNeverSendsStillClearsGoneOwner) {
+    lifecyclemgr::UpdateServiceListRequest full;
+    full.service_list({MakeWireService("verify-stale-dummy")});
+    ASSERT_TRUE(reg_->UpdateServiceListFrom(&full, "ros2-old"));
+
+    reg_->MarkOwnerGone("ros2-old");      // docker restart: 옛 writer 가 먼저 빠지고
+    reg_->OwnerAppeared("ros2-new");      // 새 writer 가 매칭된다 (목록은 안 보냄)
+
+    EXPECT_EQ(reg_->GetService("verify-stale-dummy"), nullptr);
+    EXPECT_TRUE(reg_->GetGroupList().empty());
+}
+
+TEST_F(UpdateServiceListTest, ReplacementMatchedBeforeOldWriterLeaseExpires) {
+    lifecyclemgr::UpdateServiceListRequest full;
+    full.service_list({MakeWireService("verify-stale-dummy")});
+    ASSERT_TRUE(reg_->UpdateServiceListFrom(&full, "ros2-old"));
+
+    reg_->OwnerAppeared("ros2-new");      // 비정상 종료: 새 writer 가 먼저 매칭되고
+    EXPECT_NE(reg_->GetService("verify-stale-dummy"), nullptr)
+        << "옛 writer 가 아직 살아 있는데 지웠다";
+    reg_->MarkOwnerGone("ros2-old");      // 옛 writer 는 lease 만료로 나중에 빠진다
+
+    EXPECT_EQ(reg_->GetService("verify-stale-dummy"), nullptr);
+}
+
+TEST_F(UpdateServiceListTest, CrashWithoutReplacementKeepsServices) {
+    lifecyclemgr::UpdateServiceListRequest ros2;
+    ros2.service_list({MakeWireService("autoware-control")});
+    ASSERT_TRUE(reg_->UpdateServiceListFrom(&ros2, "ros2"));
+    // 나중에 나타났지만 자기 그룹이 있는 owner(다른 보드의 agl adsw)는 대체자가 아니다.
+    lifecyclemgr::UpdateServiceListRequest agl;
+    agl.service_list({MakeWireService("hmi_launcher")});
+    ASSERT_TRUE(reg_->UpdateServiceListFrom(&agl, "agl"));
+
+    reg_->MarkOwnerGone("ros2");
+
+    EXPECT_NE(reg_->GetService("autoware-control"), nullptr)
+        << "adsw 가 죽기만 했는데 서비스를 지웠다 — not alive 진단이 사라진다";
+    EXPECT_NE(reg_->GetService("hmi_launcher"), nullptr);
+}
+
+TEST_F(UpdateServiceListTest, KnownOwnerReappearingDoesNotPrune) {
+    lifecyclemgr::UpdateServiceListRequest ros2;
+    ros2.service_list({MakeWireService("alpha")});
+    ASSERT_TRUE(reg_->UpdateServiceListFrom(&ros2, "ros2"));
+    lifecyclemgr::UpdateServiceListRequest agl;
+    agl.service_list({MakeWireService("hmi_launcher")});
+    ASSERT_TRUE(reg_->UpdateServiceListFrom(&agl, "agl"));
+
+    reg_->MarkOwnerGone("agl");
+    reg_->OwnerAppeared("ros2");   // 이미 아는 owner 의 다른 writer 매칭 — 대체자가 아니다
+
+    EXPECT_NE(reg_->GetService("hmi_launcher"), nullptr);
+}
+
 // ── 컨테이너 반영 (F013) ────────────────────────────────────────────────────
 
 TEST_F(UpdateServiceListTest, RegistersContainers) {

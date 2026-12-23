@@ -35,6 +35,8 @@ namespace adsw_manager {
         MOCK_METHOD(void, ConfirmUpdateServiceList, (), ());
 
         // Note: Get() is not mocked - it directly returns shared_instance_.get()
+        // Note: IsKnownLifecyclePublisher is non-virtual; controlled via
+        //       s_is_known_lifecycle_publisher global flag in the stub instead.
     
     public:
 
@@ -44,6 +46,11 @@ namespace adsw_manager {
 
     // Declare the shared instance (defined in MockADSWManager.cpp)
     extern std::shared_ptr<ADSWManager> shared_instance_;
+
+    // Global flag for IsKnownLifecyclePublisher stub (non-virtual, so not mockable
+    // via MOCK_METHOD).  Default true = permissive (guard never fires).
+    // Set to false in a test to exercise the phantom-guard drop-path.
+    extern bool s_is_known_lifecycle_publisher;
 
 } // namespace adsw_manager
 } // namespace ros2

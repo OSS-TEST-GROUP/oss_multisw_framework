@@ -42,10 +42,13 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    // 수신은 리스너 콜백에서 처리된다. 주기적으로 상태를 다시 발행하지는 않는다 —
-    // 상태 토픽은 TRANSIENT_LOCAL latch 라 늦게 붙는 구독자도 마지막 값을 받는다.
-    while (!g_stop) {
+    // 수신은 리스너 콜백에서 처리된다. 상태 토픽은 TRANSIENT_LOCAL latch 라 늦게 붙는 구독자도
+    // 마지막 값을 받으므로 같은 값을 주기적으로 다시 보내지는 않는다 — 파일이 이 데몬을 거치지 않고
+    // 바뀌었을 때만 다시 발행한다(RepublishIfFilesChanged). 파일 두 개를 읽는 것뿐이라 5 초면 충분하다.
+    constexpr int kFileCheckEveryTicks = 10;  // 500ms × 10 = 5s
+    for (int tick = 1; !g_stop; ++tick) {
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        if (tick % kFileCheckEveryTicks == 0) agent.RepublishIfFilesChanged();
     }
     std::cout << "[domain_agent] 종료 신호 — 정리\n";
     return 0;

@@ -1,8 +1,11 @@
 # 3계단 — KATECH Autoware Partition 연동
 
-> 작성 2026-08-10 · **갱신 2026-08-10 (1·2·3 단계 실측 반영)** · 대상 장비: **리눅스(Ubuntu 22.04)**
-> 이 문서 하나로 3계단 작업을 처음부터 이어갈 수 있게 쓴 인수인계 문서다.
-> 1~3 단계는 끝났고 실측 기록이 각 절에 들어 있다 — **다음은 4단계다.**
+> 작성 2026-08-10 · **갱신 2026-08-11 (1·2·3·4단계 실측 기록)** · 대상 장비: **리눅스(Ubuntu 22.04)**  
+> 이 문서는 2026-08 Stage 3 Autoware 파티션 실측 및 브리지 통합 과정의 현장 기록이다.
+
+> **[2026-11-16 아키텍처 전환 안내 — 현행 구조 기준]**  
+> 본 기록에서 검증했던 외부 브리지(`aw_control_target_bridge`, `aw_vehicle_status_bridge`, `aw_ego_state_bridge`)와 중간 IDL(`ControlTarget.idl`)은 이후 **단일 `vehicle_interface` 바이너리 내부의 [`AutowareFastDdsAdapter`](../../service/sils/vecu/src/autoware_fastdds_port.hpp) 로 통합 구현**되어 삭제되었다(커밋 `5360b9d`).  
+> 또한 `bin/sils_ego_source` 등 픽스처 도구는 `-DSILS_BUILD_LEGACY_TOOLS=ON` 옵션일 때만 빌드되며, vECU 도커 패키징도 `vehicle_interface` 단일 바이너리만 포함하는 `runtime-mmf-sils-vecu` (`--sils-vecu-only`)로 분리되었다. 현행 토폴로지와 빌드/실행 방법은 [`sils-integration-topology.md`](sils-integration-topology.md) · [`sils-docker-runbook.md`](sils-docker-runbook.md) 를 참조할 것.
 
 ## 이 문서를 새 세션에서 여는 법
 
@@ -667,7 +670,7 @@ CYCLONEDDS_URI=...<Discovery><EnableTopicDiscoveryEndpoints>false  -> 그대로 
 ### ✅ 해소 — `fastdds.type_propagation = disabled` (2026-08-11, 같은 날)
 
 선행 조사가 이미 있었다. `feature/para-dds-interop` 브랜치의
-[`docs/interop/popcorn-para-dds-interop.md`](../interop/popcorn-para-dds-interop.md) §4.7 이
+`docs/interop/popcorn-para-dds-interop.md` *(다른 브랜치 참고)* §4.7 이
 같은 서브시스템을 **다른 증상**으로 파고들어 놓았다(매칭은 되는데 수신 0, 로그 없음).
 거기서 검증된 우회로를 우리 writer 에 적용했다:
 
@@ -1069,8 +1072,7 @@ concealer 통합은 그 뒤에 붙이는 편이 낫다. 시나리오 기반 판�
 
 ### ✅✅ 브리지도 만들었고, vECU 가 진짜 Autoware 의 목표를 받았다 (2026-08-10)
 
-신규: [`aw_control_target_bridge.cpp`](../../adapters/ss2/src/aw_control_target_bridge.cpp) ·
-[`aw_target_mapping.hpp`](../../adapters/ss2/include/aw_target_mapping.hpp)
+신규 *(2026-11 통합·제거 → `vehicle_interface` 내장 `AutowareFastDdsAdapter`)*: `adapters/ss2/src/aw_control_target_bridge.cpp` · `adapters/ss2/include/aw_target_mapping.hpp`
 
 ```
 [Autoware Control 파티션] Cyclone·도메인43·AUTONOMOUS

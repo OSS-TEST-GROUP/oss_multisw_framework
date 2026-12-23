@@ -22,3 +22,9 @@
 
 이 스크립트로 만든 self-signed 인증서를 운영에 쓰지 않는다.
 정식 CA 가 발급한 인증서를 같은 경로에 배치하거나 `server.json` 에서 경로를 지정한다.
+
+## 컨테이너(mmf-core)
+
+이미지에는 이 README 만 들어간다. 보드에서는 호스트 폴더(기본 `/opt/mmf/viss/security`)에
+`cert.pem`/`key.pem` 을 두고 `docker/compose/docker-compose-viss-tls.override.yaml` 로 이 폴더
+(`/oss/bin/config/security`)에만 붙인다. 설정 폴더 통째로 덮지 않는다.

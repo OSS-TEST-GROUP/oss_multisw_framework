@@ -70,10 +70,15 @@ add_executable ( ReferenceMessageTest ReferenceMessageTest.cpp )
 add_executable ( DiagPolicyRuleTest DiagPolicyRuleTest.cpp )
 add_executable ( DiagPolicyTest DiagPolicyTest.cpp )
 add_executable ( PolicyManagerTest PolicyManagerTest.cpp )
+# 배포 정책(config/diagnostic_policy.yaml)의 규칙 값을 소스 트리에서 직접 읽어 검증한다.
+target_compile_definitions ( PolicyManagerTest PRIVATE
+    DIAG_PROD_POLICY_FILE="${CMAKE_CURRENT_SOURCE_DIR}/../config/diagnostic_policy.yaml" )
 add_executable ( DataManagerTest DataManagerTest.cpp )
 add_executable ( DiagnosticAnalyzerTest DiagnosticAnalyzerTest.cpp )
 add_executable ( ConditionEvalulatorTest ConditionEvalulatorTest.cpp )
 add_executable ( IncomingMessageBaseTest IncomingMessageBaseTest.cpp )
+add_executable ( DiagnosticPublisherTest DiagnosticPublisherTest.cpp )
+add_executable ( DiagnosticManagerTest DiagnosticManagerTest.cpp )
 
 # Activate CTest
 gtest_discover_tests ( DiagInfoRegistryTest )
@@ -95,6 +100,8 @@ gtest_discover_tests ( DataManagerTest )
 gtest_discover_tests ( DiagnosticAnalyzerTest )
 gtest_discover_tests ( ConditionEvalulatorTest )
 gtest_discover_tests ( IncomingMessageBaseTest )
+gtest_discover_tests ( DiagnosticPublisherTest )
+gtest_discover_tests ( DiagnosticManagerTest )
 
 ## Install
 install ( TARGETS DiagInfoRegistryTest
@@ -116,6 +123,8 @@ install ( TARGETS DiagInfoRegistryTest
                   DiagnosticAnalyzerTest
                   ConditionEvalulatorTest
                   IncomingMessageBaseTest
+                  DiagnosticPublisherTest
+                  DiagnosticManagerTest
     RUNTIME DESTINATION bin/unittest/diagnostics
     LIBRARY DESTINATION lib
     ARCHIVE DESTINATION lib

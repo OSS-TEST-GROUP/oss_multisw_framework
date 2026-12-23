@@ -1,0 +1,51 @@
+# ArgoCD Application `hmi-launcher` 의 source.path. 대상은 차량 클러스터(server 151)의 ns hmi 이고,
+# nodeSelector 로 HMI 보드(agent 63)에만 뜬다.
+# Application 이름 = 이 디렉토리 이름 = agl_ota_client 가 등록하는 앱 이름 (이름 3중 일치).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: hmi
+# Namespace 는 선언하지 않는다 — AppProject 가 cluster-scoped 리소스를 막는다. hmi 네임스페이스는
+# 클러스터를 준비할 때 만든다 (kubectl create ns hmi).
+resources:
+  - deployment.yaml
+# 시작 래퍼·하위 컨테이너 정리 스크립트. 해시 접미사가 붙어 내용이 바뀌면 파드가 다시 뜬다.
+configMapGenerator:
+  - name: hmi-launcher-scripts
+    files:
+      - scripts/launcher-start.sh
+      - scripts/stop-children.sh
+images:
+  # digest 고정. OTA 업데이트 = digest 를 바꿔 커밋 → OtaManager 가 sync.
+  # 갱신: docker buildx imagetools inspect registry.obigo.com/oss/oss-hmi-launcher:<불변 태그>
+  # :latest 는 여기서 쓰지 않는다(정식 배포용 docker 경로 태그).
+  - name: registry.obigo.com/oss/oss-hmi-launcher
+    newTag: develop-20261216-77edd35-arm64
+    digest: sha256:df6bb4657b51185247629f7978ad59b1b77032e5477bb6195474429279276c50
+
+components:
+  - ../_components/workload-guard
+# OSS_WORKLOAD_IMAGE = 위 images 가 digest 를 반영한 이미지. component 안에 두면 images 보다 먼저
+# 돌아 digest 가 빠진다(kustomize v5 실측) — 그래서 각 앱 kustomization 에 둔다.
+replacements:
+  - source:
+      kind: Deployment
+      fieldPath: spec.template.spec.containers.0.image
+    targets:
+      - select:
+          kind: Deployment
+        fieldPaths:
+          - spec.template.spec.containers.0.env.[name=OSS_WORKLOAD_IMAGE].value
+
+# guard ConfigMap 을 앱마다 따로 둔다 (2026-12-14). component 가 만드는 이름(oss-workload-guard-<해시>)을
+# 그대로 쓰면 같은 namespace 의 앱들(autoware 3 종)이 ConfigMap 하나를 공유한다. ArgoCD 는 리소스마다
+# 소유 앱을 하나만 기록하므로 한 앱을 sync 하면 나머지가 SharedResourceWarning/OutOfSync 가 되고,
+# OTA sync 가 prune 하면 다른 앱이 아직 쓰는 ConfigMap 을 지울 수 있다. 이름을 바꾸면 kustomize 가
+# Deployment 의 configMap 참조도 같이 고친다.
+patches:
+  - target:
+      kind: ConfigMap
+      name: oss-workload-guard
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: hmi-launcher-workload-guard

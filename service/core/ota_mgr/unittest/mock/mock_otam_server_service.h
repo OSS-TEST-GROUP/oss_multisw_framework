@@ -15,6 +15,7 @@ public:
     MOCK_METHOD(AppSettingsResult, GetOtaSettings, (const std::string& app_name), (override));
     MOCK_METHOD(AppUpdateStateResult, GetOtaUpdateState, (const std::string& app_name), (override));
     MOCK_METHOD(ReturnValue, SetOtaSettings, (const std::string& app_name, const std::string& app_settings_json), (override));
+    MOCK_METHOD(ReturnValue, SetServerConfig, (const std::string& url, const std::string& token), (override));
 };
 
 #endif  // MOCK_OTAM_SERVER_SERVICE_H_

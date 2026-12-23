@@ -25,13 +25,13 @@ specs:
           - "--network"
           - "host"
           - "-e"
-          - "VISS_DDS_DOMAIN_ID=0"                 # SUT viss-server 도메인과 동일해야 함
+          - "SILS_DOMAIN_ID=0"                     # Autoware / 시뮬레이터 도메인과 동일해야 함
           - "-e"
           - "SILS_RUN_ID=sils-e2e-run"
           - "-e"
           - "SILS_VECU_INSTANCE_ID=viss-probe-1"
           - "-e"
-          - "SILS_VISS_PROBE_PERIOD_MS=500"
+          - "SILS_PERIOD_MS=500"
         command_args: []
         services:
           - package: ""

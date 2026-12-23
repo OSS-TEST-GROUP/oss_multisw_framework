@@ -76,10 +76,40 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <exception>
+#include <iostream>
+#include <string>
 
 #include <fastdds/dds/domain/qos/DomainParticipantQos.hpp>
 
 namespace sils {
+
+// 3단계 우선순위 기반 FastDDS Domain ID 해석 (SILS_DOMAIN_ID -> DDS_DOMAIN_ID -> ROS_DOMAIN_ID -> 0)
+inline int ResolveDomainId() {
+    constexpr const char* kKeys[] = {
+        "SILS_DOMAIN_ID",
+        "DDS_DOMAIN_ID",
+        "ROS_DOMAIN_ID",
+    };
+    for (const char* key : kKeys) {
+        const char* v = std::getenv(key);
+        if (v == nullptr || v[0] == '\0') continue;
+        try {
+            std::size_t idx = 0;
+            const std::string s(v);
+            const int parsed = std::stoi(s, &idx);
+            if (idx == s.size()) {
+                return parsed;
+            }
+            std::cerr << "Invalid integer for " << key << "=\"" << v
+                      << "\", checking fallback" << std::endl;
+        } catch (const std::exception&) {
+            std::cerr << "Invalid integer for " << key << "=\"" << v
+                      << "\", checking fallback" << std::endl;
+        }
+    }
+    return 0;
+}
 
 // Apply to EVERY DomainParticipantQos in this tree, immediately before create_participant.
 //

@@ -181,8 +181,9 @@ per-instance fleet(replica 마다 고유 토픽)은 유효, `{instance_id}` 안 
                                       │ docker run -e SILS_*=…
                                       ▼
 ┌─ vECU 컨테이너 (arm64 또는 x86) ─ C++ 만 ─────────────────────────────────┐
-│  sils_vecu_viss_probe : SILS_* env 읽고 DDS publish. Python 없음. 검증 안 함.│
-└──────────────────────────────────────────────────────────────────────────┘
+│  vehicle_interface (기본) / sils_vecu_viss_probe (LEGACY_TOOLS=ON):          │
+│    SILS_* env 읽고 DDS publish. Python 없음. 검증 안 함.                      │
+└─────────────────────────────────────────────────────────────────────────────┘
 ```
 
 | 시점 | 어디서 | Python 이 하는 일 | 검증? |
@@ -497,10 +498,13 @@ export/env-args 케이스.
 
 **① vECU 는 한 번만 빌드**한다(descriptor 무관, 범용):
 ```bash
-./build.sh --build-sils            # → sils_vecu_viss_probe (범용 바이너리·이미지)
+# 기본 빌드: 단일 vECU 바이너리 vehicle_interface 생성
+./build.sh --build-sils
+# VISS probe/verify 등 레거시 도구 포함 시:
+./build.sh --build-sils -- -DSILS_BUILD_LEGACY_TOOLS=ON   # → sils_vecu_viss_probe 등
 ```
 
-**② 같은 바이너리에 두 다른 토폴로지를 컴파일**하면 `SILS_*` env 만 달라진다. 아래는 실제 출력:
+**② 같은 바이너리에 두 다른 토폴로지를 컴파일**하면 `SILS_*` env 만 달라진다. 아래는 VISS probe (`SILS_BUILD_LEGACY_TOOLS=ON`) 실측 예시(현행 `vehicle_interface` 역시 `SILS_BACKEND` 등 env 기반 동작 원칙은 동일):
 
 ```console
 # A) viss_probe_smoke — behavior: stub
@@ -659,38 +663,35 @@ state 파일에 `CONTAINER_NAME` 을 `docker run` **전에** 먼저 적는 이�
 성립한다(호스트 IPC 공유는 격리를 약화시키므로, 이미지 계약을 고정할 수 있으면 제거가 낫다).
 제거 시에는 Linux + FastDDS 환경에서 재검증이 필요하다.
 
-## 4.8 실행 환경 — 컨테이너 안에서 probe 가 어떻게 뜨나
+## 4.8 실행 환경 — 컨테이너 안에서 vECU 가 어떻게 뜨나
 
-SiLS vECU 이미지 `runtime-mmf-sils-vecu`([Dockerfile.rel](../../docker/Dockerfile.rel))는 probe
-바이너리를 `/oss/bin/` 에 넣고 `ENTRYPOINT ["/oss/entrypoint.sh"]`
+SiLS vECU 단독 이미지 `runtime-mmf-sils-vecu`([Dockerfile.rel](../../docker/Dockerfile.rel), `--sils-vecu-only`)는 `vehicle_interface` 바이너리 하나만을 `/oss/bin/` 에 넣고 `ENTRYPOINT ["/oss/entrypoint.sh"]`
 ([sils_vecu_entrypoint.sh](../../docker/entrypoint/sils_vecu_entrypoint.sh))를 둔다. 엔트리포인트가
-하는 건 딱 하나 — **probe 를 PID 1 로 `exec`**:
+하는 건 딱 하나 — **vECU(`vehicle_interface`)를 PID 1 로 `exec`**:
 
 ```
-docker run -d -e SILS_*=… -e VISS_DDS_DOMAIN_ID=90 <image>
-   └─▶ entrypoint.sh ──exec──▶ sils_vecu_viss_probe (PID 1)
-                                   └─ getenv(SILS_*) 로 포트 선택 → DDS publish
+docker run -d -e SILS_BACKEND=inprocess -e VISS_DDS_DOMAIN_ID=90 <image>
+   └─▶ entrypoint.sh ──exec──▶ vehicle_interface (PID 1)
+                                   └─ getenv(SILS_*) 로 백엔드·안전 파라미터 선택 → DDS loop
 ```
 
-- **컨테이너 수명 = probe 프로세스 수명** (멀티서비스 fan-out 없음 — MMF core 컨테이너와 다름).
-- probe 가 PID 1 이라 `docker stop` → **SIGTERM 이 probe 에 직접** → wall-clock 루프 배수 + participant
+- **컨테이너 수명 = vECU 프로세스 수명** (멀티서비스 fan-out 없음 — MMF core 컨테이너 `oss-mmf-core`와 완전 분리).
+- vECU 가 PID 1 이라 `docker stop` → **SIGTERM 이 프로세스에 직접** → 루프 배수 + participant
   정리(graceful). 4장 §4.6 teardown 이 이걸 노린다.
 - local 백엔드는 컨테이너 없이 **호스트 프로세스로 같은 바이너리**를 돌린다(§4.7). 실행 형태만 다르고
   바이너리·env 계약은 동일.
-- `VISS_DDS_DOMAIN_ID` 는 일부러 기본값을 안 준다 → 누락 시 probe 로그로 드러남(§3.4).
+- *(레거시 참고)* 과거 VISS PoC 프로브(`sils_vecu_viss_probe`)는 `SILS_BUILD_LEGACY_TOOLS=ON` 옵션으로 빌드할 때만 생성되며, 프로브가 `VISS_DDS_DOMAIN_ID` 미설정 시 로그로 드러나는 구조는 동일하다(§3.4).
 
 ### entrypoint·이미지는 범용 — vECU 정보를 담지 않는다
 
-[sils_vecu_entrypoint.sh](../../docker/entrypoint/sils_vecu_entrypoint.sh) 전문에는 vECU 를 특정하는
+[sils_vecu_entrypoint.sh](../../docker/entrypoint/sils_vecu_entrypoint.sh) 전문에는 vECU 백엔드·시나리오를 특정하는
 값이 **하나도 없다**:
 
-- ✅ 하는 일: `LD_LIBRARY_PATH` 세팅 → 바이너리 존재 확인 → `exec /oss/bin/sils_vecu_viss_probe`
-- ❌ 없는 것: behavior/plant/scenario 값·instance_id·domain — 전부 없음
+- ✅ 하는 일: `LD_LIBRARY_PATH` 세팅 → 바이너리 존재 확인 → `exec /oss/bin/vehicle_interface`
+- ❌ 없는 것: backend/behavior/plant/scenario 값·instance_id·domain — 전부 런타임 env 주입
 
-모든 vECU 인스턴스(viss-request든 accumulate+결함이든 wheelspeed든)가 **동일한 entrypoint·동일한
-이미지**를 쓴다. core 컨테이너([core_entrypoint.sh](../../docker/entrypoint/core_entrypoint.sh), ~4KB,
-다중 서비스 supervised fan-out)와 달리 sils 는 **probe 하나만 exec**(~1KB) — 그래서 "컨테이너 수명 =
-probe".
+모든 vECU 실행(`inprocess`·`morai`·`carla`·`canonical`)이 **동일한 entrypoint·동일한
+단일 이미지(`oss-mmf-sils-vecu`)**를 쓴다. core 컨테이너([core_entrypoint.sh](../../docker/entrypoint/core_entrypoint.sh), 다중 서비스 supervised fan-out, SiLS 바이너리 제외)와 달리 sils 는 **vECU 하나만 exec** — 그래서 "컨테이너 수명 = vECU".
 
 ### 그럼 "실 vECU 정보"는 어디에? — 세 군데로 나뉜다
 
@@ -826,6 +827,14 @@ vECU 동작을 만든다. 각 포트는 **≥2개 구현**을 갖고 env(또는 
 > **Wire 포트(P4)** 는 DDS 로 나가는 타입·페이로드를 추상화한다. `RunProbe` 는 타입 등록·인코딩·
 > corrupt/duplicate 를 codec 에 위임하므로, 개발자가 자기 IDL(예: `BrakeCmd`)을 등록하는 codec 을
 > 구현하면 **네이티브 신규 DDS 타입**을 core 무수정으로 발행할 수 있다(§5.7(e), P4b 실증).
+>
+> **단일 vECU의 `IPlantBackend` 포트 (2026-11 확장)**:
+> Autoware의 `vehicle_interface`를 단일 vECU로 통합하면서, 다중 플랜트 백엔드(`IPlantBackend`)가 도입되었습니다:
+> - `InProcessPlantBackend`: 내장 2자유도 자전거 운동학 물리 모델
+> - `MoraiBackend`: FastDDS 기반 MORAI 전용 메시지(`CtrlCmd`, `EgoVehicleStatus`) 연동
+> - `CarlaBackend`: FastDDS 기반 CARLA 제어/상태 메시지 연동 (부호 반전 및 회전 투영)
+> - `CanonicalDdsBackend`: SiLS 정준 버스 호환 연동
+> `SILS_BACKEND=inprocess|morai|carla|canonical` 환경변수로 런타임 교체됩니다.
 
 ## 5.4 tick 루프 — 포트들이 한 tick 에서 협력
 
@@ -963,26 +972,17 @@ probe 본체가 그대로 새 포트를 조립한다(earned-abstraction, §5.2).
 - **포트(로직·물리·결함·클록·wire) 전부 지금 재사용** — env 스위치 또는 코드 주입으로 꽂는다.
 - **라이브러리화됨(P1)** — tick 루프가 `libsils_vecu`(`RunProbe`/`ConfigFromEnv`)로 추출돼, 개발자는
   이걸 링크하고 자기 포트만 구현한다.
-- **워크드 예제 실재(P2/P3)** — 아래 (f)의 brake 코드는 더 이상 "예시"가 아니라
-  [`service/sils/examples/brake-ecu/`](../../service/sils/examples/brake-ecu/) 의 **실제 컴파일되는 ECU**다.
-  plant 는 코드경로(`BrakePlant`)와 FMU경로(`sils::MakeFmuPlant`, `models/brake-fmu/`) 둘 다.
-- **네이티브 신규 DDS 타입 — 이제 가능(P4)** — 예전에 "미구현/transport 일반화 남음"이라 한 부분이
-  `IWireCodec` 포트로 구현됐다. `BrakeCmdWireCodec` 로 네이티브 `BrakeCmd` 타입을 core 무수정으로 발행
-  ([`examples/brake-ecu-native/`](../../service/sils/examples/brake-ecu-native/), P4b). "DDS 타입 교체 = codec 한 줄".
-- **읽기 경로까지 codec 화 완료(T1-A)** — 예전엔 발행만 네이티브였고 `RunProbe` 의 읽기 경로(reqresp 응답 ·
-  입력 스테이징 리더)가 `VissRequestTopic` 에 결합돼 커스텀 타입 ECU 도 VISS 생성소스를 컴파일했다. 이제
-  포트에 읽기 대칭 [`WireInbound`/`Take()`](../../service/sils/vecu/src/wire.hpp) 를 추가하고, VISS 구현을
+- **워크드 예제와 단일 `vehicle_interface` 통합(P2/P3 → 2026-11)** — 아래 (f)의 brake 코드는
+  [`service/sils/examples/brake-ecu/`](../../service/sils/examples/brake-ecu/) 에 **Deprecated 레거시 예제(`SILS_BUILD_LEGACY_EXAMPLES=OFF`)**로 남아 있으며(코드/FMU 경로 둘 다 검증), 현재 표준 Active vECU 구현은 [`service/sils/examples/vehicle-interface/`](../../service/sils/examples/vehicle-interface/) (`vehicle_interface` 단일 바이너리)다.
+- **네이티브 신규 DDS 타입 — 이제 가능(P4)** — `IWireCodec` 포트 구현 이후, 현재 `vehicle_interface` 의 [`AutowareFastDdsAdapter`](../../service/sils/vecu/src/autoware_fastdds_port.hpp) 와 4종 [`IPlantBackend`](../../service/sils/vecu/src/plant_backend.hpp)(InProcess/MORAI/CARLA/Canonical) 가 네이티브 FastDDS ROS 2 타입을 직접 송수신하는 형태로 실전 적용되었다 *(과거 P4b 검증용 `examples/brake-ecu-native/`는 `vehicle_interface` 통합 시 정리됨)*.
+- **읽기 경로까지 codec 화 완료(T1-A)** — 포트에 읽기 대칭 [`WireInbound`/`Take()`](../../service/sils/vecu/src/wire.hpp) 를 추가하고, VISS 구현을
   [`viss_wire.hpp`](../../service/sils/vecu/src/viss_wire.hpp) 로 분리해 **`wire.hpp`/`run_loop.hpp` 가 어떤 DDS
-  타입도 명명하지 않는다**. `wire` 는 이제 RunProbe 의 **필수 주입 인자**(기본 폴백 제거) — 기본 probe 는
-  `MakeWireCodec(cfg.wire_kind)` 로 VISS codec 을 조립하고, brake-ecu-native 는 **VISS 생성소스를 전혀
-  컴파일하지 않는다**(발행·응답·입력 100% 네이티브).
+  타입도 명명하지 않는다**. `wire` 는 이제 RunProbe 의 **필수 주입 인자**다.
 - **trace 경계 확정(P5)** — 발행/판정의 공개 계약이 [trace 스키마 v1](sils-trace-schema.md) + conformance
   kit(`validate_trace.py`)으로 명세화됐다.
-- **SDK install/export 완료(T1-B)** — 예전엔 실행파일·예제마다 생성 IDL(`VissRequest*`/`TickControl*`)을
-  `file(GLOB)` 로 **재컴파일**했다. 이제 각 IDL 을 `sils_tick_idl`/`sils_viss_idl` **STATIC 라이브러리로 한 번만
-  컴파일**하고 소비자는 link 만 한다(`sils_vecu` 가 tick 을 전파, VISS wire 소비자만 `sils_viss_idl` 추가).
-  `find_package(sils_vecu)` 도 지원 — `install(EXPORT)` + 헤더 설치 + `sils_vecuConfig.cmake` 로 아웃오브트리
-  레포가 `sils::sils_vecu` 를 link 할 수 있다(FMU 빌드는 fmi4c 의존성으로 export 제외).
+- **SDK install/export 완료(T1-B)** — 생성 IDL 을 `sils_tick_idl`/`sils_viss_idl`/`sils_ros2_idl` **STATIC 라이브러리로 한 번만 컴파일**하고 소비자는 link 만 한다.
+  `find_package(sils_vecu)` 도 지원한다.
+- **빌드/이미지 분리 완료 (2026-11-16)** — 기본 `--build-sils` 빌드는 `vehicle_interface` 단일 바이너리만 생성하며(`SILS_BUILD_LEGACY_TOOLS=OFF`, `SILS_BUILD_LEGACY_EXAMPLES=OFF`), Docker 배포도 `runtime-mmf-sils-vecu` 단독 이미지로 MMF 코어(`runtime-mmf-core`)와 분리되었다.
 
 **남은 정직한 경계 (아직):**
 - 티어1(완성도) 마감됨. 남은 큰 항목은 티어2(실수요 대기): MMF lifecycle 실기동(경로 B)·다중 엔드포인트 —
@@ -1434,7 +1434,7 @@ resolved-run.yaml 의 기대 인스턴스 집합과 대조한다.
 ## 확장 가이드 (이 문서를 어떻게 늘리나)
 
 - **새 장 채우기**: 위 "전체 지도" 표에서 ⬜ 인 장을 골라 1장 형식(개념→코드 링크→예)으로 쓰고 ✅.
-- **코드 근거는 링크로**: 설명마다 `[심볼명](../../경로/파일.py)` 형태로 건다.
+- **코드 근거는 링크로**: 설명마다 `` `[심볼명](../../경로/파일.py)` `` 형태로 건다.
   **`#L###` 줄 번호 앵커는 쓰지 않는다** — 코드가 움직이면 조용히 틀려진다(문서 서두 규약 참조).
   라벨에 함수·클래스·상수 이름을 넣으면 `grep` 으로 바로 찾히고 이동에도 살아남는다.
 - **다이어그램**: 텍스트 ASCII 는 이 .md 에, 렌더판은 [sils-understanding.html](sils-understanding.html) 에

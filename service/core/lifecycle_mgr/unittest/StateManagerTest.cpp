@@ -1153,6 +1153,108 @@ TEST_F(StateManagerCtrlTest, StartAndStopCountersAreIndependent) {
     EXPECT_EQ(ins->start_in_flight_.load(), 0);
 }
 
+// ── 운영자 Stop 은 자동 복구가 되돌리지 않는다 ──────────────────────────────
+// ctrl/StopService 로 멈춘 서비스를 ALWAYS 정책이 같은 초 안에 다시 띄우던
+// 문제(IntegrationTest #57/#58). systemd / docker "restart: always" 처럼
+// 명시적 정지는 존중하고, 크래시 복구는 그대로 둔다.
+
+TEST_F(StateManagerCtrlTest, CtrlStopMarksServiceStopRequested) {
+    auto svc = KnownService();
+    svc->SetStopRequested(false);
+    lifecyclemgr::CtrlStopServiceRequest req;
+    req.service_list().push_back("svc");
+    EXPECT_CALL(*mock_transmitter, SendMessage(MessageType::STOP_SERVICE_REQUEST, _))
+        .WillOnce(Return(true));
+
+    ins->HandleCtrlStopService(&req);
+
+    EXPECT_TRUE(svc->IsStopRequested());
+}
+
+TEST_F(StateManagerCtrlTest, CtrlStartClearsStopRequested) {
+    auto svc = KnownService();
+    svc->SetStopRequested(true);
+    lifecyclemgr::CtrlStartServiceRequest req;
+    req.service_list().push_back("svc");
+    EXPECT_CALL(*mock_transmitter, SendMessage(MessageType::START_SERVICE_REQUEST, _))
+        .WillOnce(Return(true));
+
+    ins->HandleCtrlStartService(&req);
+
+    EXPECT_FALSE(svc->IsStopRequested());
+}
+
+TEST_F(StateManagerCtrlTest, RejectedCtrlStopDoesNotMarkService) {
+    auto svc = KnownService();
+    svc->SetStopRequested(false);
+    NoTransmitter();
+    lifecyclemgr::CtrlStopServiceRequest req;
+    req.service_list().push_back("svc");
+
+    ins->HandleCtrlStopService(&req);
+
+    EXPECT_FALSE(svc->IsStopRequested()) << "거부된 요청은 복구를 막으면 안 된다";
+}
+
+TEST_F(StateManagerCtrlTest, AutoRestartSkippedForOperatorStoppedService) {
+    auto svc = KnownService();
+    svc->SetStopRequested(true);
+    std::set<std::shared_ptr<lifecycle_manager::Service>> services{svc};
+    EXPECT_CALL(*Mock_PolicyManager, Evaluate(_))
+        .WillOnce(Return(lifecycle_manager::ServiceControlAction::START));
+    EXPECT_CALL(*mock_transmitter, SendMessage(MessageType::START_SERVICE_REQUEST, _)).Times(0);
+
+    ins->ProcessServiceHandling(services);
+}
+
+TEST_F(StateManagerCtrlTest, AutoRestartStillRunsWithoutOperatorStop) {
+    auto svc = KnownService();
+    svc->SetStopRequested(false);
+    std::set<std::shared_ptr<lifecycle_manager::Service>> services{svc};
+    EXPECT_CALL(*Mock_PolicyManager, Evaluate(_))
+        .WillOnce(Return(lifecycle_manager::ServiceControlAction::START));
+    EXPECT_CALL(*mock_transmitter, SendMessage(MessageType::START_SERVICE_REQUEST, _))
+        .WillOnce(Return(true));
+
+    ins->ProcessServiceHandling(services);
+}
+
+TEST_F(StateManagerCtrlTest, FailedStopLiftsFlagOnStillRunningService) {
+    auto svc = KnownService();
+    svc->SetStopRequested(true);
+    ON_CALL(*Mock_Service, GetServiceState())
+        .WillByDefault(Return(lifecycle_manager::ServiceState::RUNNING));
+    ON_CALL(*Mock_ServiceRegistry, GetGroupList())
+        .WillByDefault(Return(std::vector<std::string>{"g"}));
+    ON_CALL(*Mock_ServiceRegistry, GetServicesByGroup("g"))
+        .WillByDefault(Return(std::vector<std::shared_ptr<lifecycle_manager::Service>>{svc}));
+    ins->stop_in_flight_.store(1);
+
+    lifecyclemgr::StopServiceResponse resp;
+    resp.ret_code() = lifecyclemgr::ReturnCode::FAILED;
+    ins->OnStop(&resp);
+
+    EXPECT_FALSE(svc->IsStopRequested()) << "정지 실패로 아직 RUNNING — 크래시 복구가 살아 있어야 한다";
+}
+
+TEST_F(StateManagerCtrlTest, FailedStopKeepsFlagOnStoppedService) {
+    auto svc = KnownService();
+    svc->SetStopRequested(true);
+    ON_CALL(*Mock_Service, GetServiceState())
+        .WillByDefault(Return(lifecycle_manager::ServiceState::NOT_RUNNING));
+    ON_CALL(*Mock_ServiceRegistry, GetGroupList())
+        .WillByDefault(Return(std::vector<std::string>{"g"}));
+    ON_CALL(*Mock_ServiceRegistry, GetServicesByGroup("g"))
+        .WillByDefault(Return(std::vector<std::shared_ptr<lifecycle_manager::Service>>{svc}));
+    ins->stop_in_flight_.store(1);
+
+    lifecyclemgr::StopServiceResponse resp;
+    resp.ret_code() = lifecyclemgr::ReturnCode::FAILED;
+    ins->OnStop(&resp);
+
+    EXPECT_TRUE(svc->IsStopRequested());
+}
+
 int main(int argc, char** argv) {
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();

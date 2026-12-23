@@ -901,6 +901,44 @@ TEST_F(StateMonitorTest, RequestGetState_ServiceNotFound) {
     EXPECT_NO_THROW(monitor.TestRequestGetState());
 }
 
+// 빈 그룹은 건너뛰고 다음 그룹은 계속 묻는다 (예전에는 빈 vector 에 front() 를 불렀다).
+TEST_F(StateMonitorTest, RequestGetState_SkipsEmptyGroup) {
+    MockLifecycleManager mgr;
+
+    class TestableStateMonitor : public StateMonitor {
+    public:
+        TestableStateMonitor(LifecycleManager& mgr) : StateMonitor(mgr) {}
+        void TestRequestGetState() { RequestGetState(); }
+    };
+
+    TestableStateMonitor monitor(mgr);
+
+    auto mockTransmitter = std::make_shared<MockDDSTransmitter>();
+    auto mockRegistry = std::make_shared<MockServiceRegistry>();
+    auto mockService = std::make_shared<MockService>();
+
+    EXPECT_CALL(*Mock_ManagerBase, GetTransmitter())
+        .WillRepeatedly(Return(mockTransmitter));
+    EXPECT_CALL(*Mock_ManagerBase, GetRegistry())
+        .WillRepeatedly(Return(mockRegistry));
+    EXPECT_CALL(*Mock_ServiceRegistry, GetGroupList())
+        .WillOnce(Return(std::vector<std::string>{"empty", "group1"}));
+    EXPECT_CALL(*Mock_ServiceRegistry, GetServicesNameByGroup("empty"))
+        .WillOnce(Return(std::vector<std::string>{}));
+    EXPECT_CALL(*Mock_ServiceRegistry, GetServicesNameByGroup("group1"))
+        .WillOnce(Return(std::vector<std::string>{"svc1"}));
+    EXPECT_CALL(*Mock_ServiceRegistry, GetService("svc1"))
+        .WillOnce(Return(mockService));
+    EXPECT_CALL(*Mock_Service, GetMwType())
+        .WillOnce(Return(lifecycle_manager::MwType::ROS2));
+
+    EXPECT_CALL(*Mock_DDSTransmitter, SendMessage(MessageType::GET_SERVICE_STATE_REQUEST, _))
+        .Times(1)
+        .WillOnce(Return(true));
+
+    monitor.TestRequestGetState();
+}
+
 // Test RequestGetState with multiple groups
 TEST_F(StateMonitorTest, RequestGetState_MultipleGroups) {
     MockLifecycleManager mgr;
@@ -1110,6 +1148,18 @@ TEST_F(StateMonitorTest, RequestGetState_EmptyGroupList) {
     EXPECT_CALL(*Mock_DDSTransmitter, SendMessage(_, _)).Times(0);
     
     EXPECT_NO_THROW(monitor.TestRequestGetState());
+}
+
+TEST_F(StateMonitorTest, StartAndStopThreadLifecycle) {
+    MockLifecycleManager mgr;
+    StateMonitor monitor(mgr);
+
+    EXPECT_CALL(*Mock_ManagerBase, GetTransmitter())
+        .WillRepeatedly(Return(nullptr));
+
+    EXPECT_TRUE(monitor.Start());
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    EXPECT_NO_THROW(monitor.Stop());
 }
 
 

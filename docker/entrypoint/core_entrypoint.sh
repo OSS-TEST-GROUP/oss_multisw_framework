@@ -39,6 +39,15 @@ export OTAM_CONFIG_PATH="${OTAM_CONFIG_PATH:-/oss/bin/config}"
 # falls back to http://localhost:8080 + empty creds (ArgoCD integration
 # breaks inside the container).
 export OTAM_CONFIG="${OTAM_CONFIG:-/oss/bin/config/otam_config.json}"
+# OTA server credentials are injected at deploy time, never committed to the
+# config file. These are read directly by OtamServerService and override it:
+#   OTAM_SERVER_URL         OTA(ArgoCD) base url, e.g. https://cd.obigo.com
+#   OTAM_SERVER_TOKEN       ArgoCD API token (preferred; skips session login)
+#   OTAM_SERVER_USERNAME    fallback: local account login
+#   OTAM_SERVER_PASSWORD    fallback: local account login
+#   OTAM_SERVER_TLS_VERIFY  0 only for a lab server with a self-signed cert
+# Nothing to export here — docker/systemd env reaches the process as-is; this
+# block documents the contract so the config file can stay secret-free.
 export DIAG_IDL_PATH="${DIAG_IDL_PATH:-/oss/bin/idl}"
 
 LOG_TAG="[core_entrypoint]"

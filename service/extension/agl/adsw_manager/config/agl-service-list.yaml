@@ -40,6 +40,21 @@ services:
   #    :latest 도 함께 갱신할 것 (build_multiarch.sh 는 :latest + 스냅샷을 함께 push).
   #    :latest 가 오래되면 보드가 구 UI 로 되돌아간다.
   image: registry.obigo.com/oss/oss-hmi-launcher:latest
+  # ── 실행 모드: k3s | docker (workload_mode — 런처 Settings(domain.env) > 보드 환경 OSS_WORKLOAD_MODE 가 우선) ──
+  #   docker (기본) — 종전처럼 adsw_manager 가 docker 로 바로 띄운다(image, extra_args 그대로).
+  #   k3s           — 런처가 k3s 워크로드(deploy/k3s/hmi-launcher)인 보드. adsw_manager 는 부팅 때
+  #                   docker 로 띄우지 않고 k3s Pod 를 기다리다가, k3s_grace_sec 동안 Pod 가 claim
+  #                   잠금(/var/lib/oss-workload)을 잡지 않으면(예: server 보드 없이 부팅) docker 대체를
+  #                   띄운다. Pod 가 돌아오면 Pod 의 guard.sh 가 대체를 내린다. 이미지는 Pod 가 남긴
+  #                   digest 를 받아 둔 oss-fallback/hmi-launcher:current.
+  # 차량 클러스터의 agent 보드(63)는 board.env 에 OSS_WORKLOAD_MODE=k3s 를 준다. docker 모드에서도
+  # 모드를 /var/lib/oss-workload/hmi-launcher.mode 로 남겨, 배치된 Pod 는 기다리기만 한다.
+  k3s_workload: hmi-launcher
+  workload_mode: docker
+  # OTA 의 Pod 교체(Recreate, 실측 약 4 초) + kubelet 기동보다 넉넉하게
+  k3s_grace_sec: 90
+  # 대체는 잠금 가드를 끼우려고 --entrypoint 를 바꾼다 — 이미지의 원래 ENTRYPOINT
+  entrypoint: /usr/local/bin/agl-run.sh
   extra_args:
   - "-it"
   - --net=host
@@ -173,7 +188,7 @@ services:
   # ⚠️ 남은 트레이드오프: BG 롤에서는 rviz2 실행 중 런처가 **터치를 받지 못해** 패널로
   #    rviz2 를 정지할 수 없다(입력 포커스가 cage 에 남는다 — 보드 실측).
   #    rviz2 워크플로가 필요하면 이 구성을 재검토해야 한다. 근거:
-  #    oss_hmi_app/docs/rviz2/board-launcher-fullscreen-guide.md 4절
+  #    oss_hmi_app/docs/board/launcher-fullscreen-guide.md 4절
   - --window-type
   - BG
 # homebar (홈 버튼 오버레이)는 **더 이상 별도 서비스가 아니다** — rviz2 컨테이너에

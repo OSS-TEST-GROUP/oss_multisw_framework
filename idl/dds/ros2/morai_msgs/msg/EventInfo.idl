@@ -1,0 +1,20 @@
+#ifndef __morai_msgs__msg__EventInfo__idl__
+#define __morai_msgs__msg__EventInfo__idl__
+
+#include "std_msgs/msg/Header.idl"
+#include "morai_msgs/msg/Lamps.idl"
+
+module morai_msgs {
+  module msg {
+    struct EventInfo {
+      std_msgs::msg::Header header;
+      int8 option;
+      int32 ctrl_mode;
+      int32 gear;
+      morai_msgs::msg::Lamps lamps_;
+      boolean set_pause;
+    };
+  };
+};
+
+#endif

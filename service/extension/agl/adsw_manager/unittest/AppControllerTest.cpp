@@ -300,7 +300,7 @@ TEST_F(AppControllerTest, LaunchApp_WhenContainerMissing_RunsNewContainer)
 
     const auto log = ReadFile(g_log_path);
     EXPECT_NE(log.find("docker container inspect hmi_launcher"), std::string::npos);
-    EXPECT_NE(log.find("docker run -d --name hmi_launcher -it --net=host --privileged --restart unless-stopped --cap-add NET_RAW --cap-add NET_ADMIN --device /dev/dri:/dev/dri -v /run/user/1001:/run/user/1001 -e HMI_LAUNCHER_CONFIG=/etc/hmi_launcher/config.json registry.obigo.com/oss/oss-hmi-launcher:latest hmi_launcher"),
+    EXPECT_NE(log.find("docker run -d --log-opt max-size=50m --log-opt max-file=5 --name hmi_launcher -it --net=host --privileged --restart unless-stopped --cap-add NET_RAW --cap-add NET_ADMIN --device /dev/dri:/dev/dri -v /run/user/1001:/run/user/1001 -e HMI_LAUNCHER_CONFIG=/etc/hmi_launcher/config.json registry.obigo.com/oss/oss-hmi-launcher:latest hmi_launcher"),
               std::string::npos);
 }
 

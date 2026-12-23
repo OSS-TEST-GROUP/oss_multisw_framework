@@ -1,0 +1,19 @@
+#ifndef __autoware_control_msgs__msg__Control__idl__
+#define __autoware_control_msgs__msg__Control__idl__
+
+#include "builtin_interfaces/msg/Time.idl"
+#include "autoware_control_msgs/msg/Lateral.idl"
+#include "autoware_control_msgs/msg/Longitudinal.idl"
+
+module autoware_control_msgs {
+  module msg {
+    struct Control {
+      builtin_interfaces::msg::Time stamp;
+      builtin_interfaces::msg::Time control_time;
+      autoware_control_msgs::msg::Lateral lateral_;
+      autoware_control_msgs::msg::Longitudinal longitudinal_;
+    };
+  };
+};
+
+#endif

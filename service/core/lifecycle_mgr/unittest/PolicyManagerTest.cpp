@@ -979,6 +979,32 @@ TEST_F(PolicyManagerTest, PolicyOnNotResponding_NotRunning_DirectCrash) {
     EXPECT_EQ(action, ServiceControlAction::NONE);
 }
 
+TEST_F(PolicyManagerTest, PolicyBase_GetPolicyAndName) {
+    PolicyManager manager;
+    manager.Start();
+
+    auto pAlways = manager.GetPolicy(RecoveryPolicy::ALWAYS);
+    ASSERT_NE(pAlways, nullptr);
+    EXPECT_EQ(pAlways->GetPolicy(), RecoveryPolicy::ALWAYS);
+    EXPECT_EQ(pAlways->GetName(), "Policy-Always");
+
+    auto pFail = manager.GetPolicy(RecoveryPolicy::ON_FAILURE);
+    ASSERT_NE(pFail, nullptr);
+    EXPECT_EQ(pFail->GetPolicy(), RecoveryPolicy::ON_FAILURE);
+
+    auto pManual = manager.GetPolicy(RecoveryPolicy::MANUAL);
+    ASSERT_NE(pManual, nullptr);
+    EXPECT_EQ(pManual->GetPolicy(), RecoveryPolicy::MANUAL);
+
+    auto pSuccess = manager.GetPolicy(RecoveryPolicy::ON_SUCCESS);
+    ASSERT_NE(pSuccess, nullptr);
+    EXPECT_EQ(pSuccess->GetPolicy(), RecoveryPolicy::ON_SUCCESS);
+
+    auto pNotResp = manager.GetPolicy(RecoveryPolicy::ON_NOT_RESPONDING);
+    ASSERT_NE(pNotResp, nullptr);
+    EXPECT_EQ(pNotResp->GetPolicy(), RecoveryPolicy::ON_NOT_RESPONDING);
+}
+
 int main(int argc, char** argv) {
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();

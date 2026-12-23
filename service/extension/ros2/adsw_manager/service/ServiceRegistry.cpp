@@ -509,6 +509,17 @@ bool ServiceRegistry::Save() {
         // 제어 대상으로 되살아난다.
         ndcontainer["observe_only"] = true;
       }
+      if (c->HasDockerFallback()) {
+        // 왕복에서 빠지면 다음 기동부터 대체가 꺼진다
+        ndcontainer["docker_fallback"] = true;
+        ndcontainer["fallback_grace_sec"] = c->GetFallbackGraceSec();
+      }
+      if (!c->GetEntrypoint().empty()) {
+        ndcontainer["entrypoint"] = c->GetEntrypoint();
+      }
+      if (!c->GetWorkloadMode().empty()) {
+        ndcontainer["workload_mode"] = c->GetWorkloadMode();  // 환경으로 푼 값이 아니라 항목 값
+      }
       if (!c->GetDeployFile().empty()) {
           ndcontainer["deploy-filepath"] = c->GetDeployFile();
       }
@@ -665,6 +676,19 @@ bool ServiceRegistry::LoadServiceSaved(const std::string &path) {
               groupname, image, deployFilePath, namespace_, containerType);
           container->SetObserveOnly(
               containerData["observe_only"].as<bool>(false));
+          // k3s 우선 · docker 대체 (Container.hpp)
+          container->SetDockerFallback(
+              containerData["docker_fallback"].as<bool>(false));
+          container->SetFallbackGraceSec(
+              containerData["fallback_grace_sec"].as<int>(120));
+          container->SetEntrypoint(
+              containerData["entrypoint"].as<std::string>(""));
+          const std::string workloadMode = containerData["workload_mode"].as<std::string>("");
+          if (!workloadMode.empty() && workloadMode != "k3s" && workloadMode != "docker") {
+              LOG_ERROR("ServiceRegistry: " << groupname << " unknown workload_mode '"
+                        << workloadMode << "' — using docker");
+          }
+          container->SetWorkloadMode(workloadMode);
           container->SetExtraArgs(extraArgs);
           container->SetCommandArgs(commandArgs);
           LOG_DEBUG("Container created: " << groupname

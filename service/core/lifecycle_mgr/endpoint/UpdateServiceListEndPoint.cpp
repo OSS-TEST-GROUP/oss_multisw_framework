@@ -5,6 +5,7 @@
 #include "lifecycle/UpdateServiceListRequest.hpp"
 #include "logger/Log.hpp"
 #include "manager/LifecycleFactory.hpp"
+#include "service/ServiceRegistry.hpp"
 
 namespace lifecycle_manager {
 
@@ -39,9 +40,43 @@ void UpdateServiceListEndPoint::OnDataAvailable(){
             ->SetKnownAdswPublisher(LastPublicationHandle());
 
         if (on_data_cb_) {
-            on_data_cb_(message);
+            on_data_cb_(message, OwnerKey(LastPublicationHandle()));
         }
     }
+}
+
+void UpdateServiceListEndPoint::on_subscription_matched(
+        eprosima::fastdds::dds::DataReader* reader,
+        const eprosima::fastdds::dds::SubscriptionMatchedStatus& info) {
+    DDSMessageEndPoint::on_subscription_matched(reader, info);
+
+    if (info.current_count_change != 1 && info.current_count_change != -1) {
+        return;
+    }
+    auto registry = LifecycleFactory::GetInstance()->GetRegistry();
+    if (!registry) {
+        return;
+    }
+    const std::string owner = OwnerKey(info.last_publication_handle);
+    if (info.current_count_change == 1) {
+        registry->OwnerAppeared(owner);
+    } else {
+        registry->MarkOwnerGone(owner);
+    }
+}
+
+std::string UpdateServiceListEndPoint::OwnerKey(
+        const eprosima::fastdds::dds::InstanceHandle_t& handle) {
+    // LifecycleFactory 의 phantom guard 와 같은 기준 — 앞 12바이트가 participant GUID prefix.
+    static const char* kHex = "0123456789abcdef";
+    const uint8_t* raw = reinterpret_cast<const uint8_t*>(&handle);
+    std::string out;
+    out.reserve(24);
+    for (std::size_t i = 0; i < 12; ++i) {
+        out.push_back(kHex[raw[i] >> 4]);
+        out.push_back(kHex[raw[i] & 0x0f]);
+    }
+    return out;
 }
 
 void UpdateServiceListEndPoint::OnDataPublished(bool ret){

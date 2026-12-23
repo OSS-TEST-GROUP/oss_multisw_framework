@@ -666,6 +666,7 @@ if (BUILD_UNITTEST)
 	    unittest/status_codes_test.cpp
 	    unittest/logger_level_test.cpp
 	    unittest/viss_server_app_test.cpp
+        unittest/config_manager_test.cpp
         unittest/main_test.cpp
 	    src/app/VissServerApp.cpp
 	    src/core/VssTreeParser.cpp

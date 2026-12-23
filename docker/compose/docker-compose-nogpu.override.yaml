@@ -62,3 +62,8 @@ services:
 
   mmf-ext-ros2:
     deploy: !reset null
+
+  # x86 PC 에서 ext-agl 을 띄울 때(통합 테스트 가이드)도 같은 이유로 생성이 거부된다.
+  # Orin 보드는 docker-compose-agl-board.override.yaml 이 이미 같은 일을 한다.
+  mmf-ext-agl:
+    deploy: !reset null

@@ -133,13 +133,15 @@
 <body>
 <div class="wrap">
 
-  <div class="eyebrow">SiLS · 시뮬레이터 연동</div>
+  <div class="eyebrow">SiLS · 시뮬레이터 연동 (현행화 2026-11)</div>
   <h1>두 시뮬레이션 경로 아키텍처</h1>
   <p class="lede">
-    <b>루프 A — MORAI</b> 와 <b>루프 B — Web.Auto 시나리오</b> 를 나란히 놓고, <b>어디까지가 우리 것인지</b>를
-    색으로 표시한 그림. 핵심은 두 그림의 <b>아래 절반이 완전히 같다</b>는 것 — 바뀌는 것은 어댑터
-    컨테이너 하나뿐이고 <code>service/sils/</code> 는 재빌드하지 않는다.
+    <b>루프 A — MORAI / CARLA / InProcess (단일 vECU 직접 백엔드)</b> 와 <b>루프 B — Web.Auto (<code>scenario_simulator_v2</code>)</b> 를 나란히 놓고 <b>scope 경계</b>를 표시한 그림입니다. 단일 <code>vehicle_interface</code> vECU 체제로 전환되면서 Autoware 직접 FastDDS 통신 및 루프 A 백엔드(<code>MoraiBackend</code>·<code>CarlaBackend</code>·<code>InProcessPlantBackend</code>)가 vECU 내부에 통합·구현 완료되었습니다.
   </p>
+  <div class="keyed" style="margin-top:16px">
+    <b>현행 상태 (2026-11 개정):</b>
+    ① <b>InProcess</b>(내장 2DOF 물리 모델) · ② <b>MORAI</b>(<code>rt/ctrl_cmd</code> ↔ <code>rt/Ego_topic</code>) · ③ <b>CARLA</b>(<code>rt/carla/&lt;role&gt;/*</code>) 모두 <code>IPlantBackend</code> 로 구현 완료되어 외부 브리지 프로세스 없이 <code>SILS_BACKEND</code> 환경변수로 즉시 전환됩니다 (<code>test_fastdds_integration.cpp</code> 100% 통과).
+  </div>
   <p class="lede" style="margin-top:.6rem">
     정본은 <a href="sils-simulator-loops.md">sils-simulator-loops.md</a> — 충돌하면 <code>.md</code> 를 믿을 것.
   </p>
@@ -155,10 +157,8 @@
       <span class="lg"><span class="sw" style="background:var(--cloud)"></span>클라우드 SaaS <small>· 자산만 반출</small></span>
     </div>
     <div class="keyed" style="margin-top:20px">
-      <b>어댑터가 왜 SiLS 밖인가.</b> 어댑터는 시뮬레이터마다 다르고 벤더 사정으로 흔들린다.
-      이것을 안에 넣으면 시뮬레이터를 바꿀 때마다 <code>service/sils/</code> 가 흔들린다 —
-      그래서 어댑터를 <b>부패 방지 계층</b>으로 밖에 두고, SiLS 는 <b>정규 계약</b>
-      (<code>EgoState</code>/<code>VehicleControl</code>/<code>ControlTarget</code>)만 소유한다.
+      <b>경계 설계의 진화 (2026-11 단일 vECU 체제):</b>
+      <code>scenario_simulator_v2</code>(루프 B)용 <code>rclcpp</code> 어댑터(<code>ss2_ego_bridge</code> · <code>ss2_control_bridge</code>)는 <code>adapters/ss2/</code>에 격리 유지하되, Autoware 양방향 직접 통신(<code>ControlTarget.idl</code> 제거)과 MORAI/CARLA 연동은 <code>vehicle_interface</code> 내부 포트(<code>AutowareFastDdsAdapter</code> + <code>IPlantBackend</code>)로 통합해 외부 브리지 없이 동작합니다.
     </div>
   </section>
 
@@ -208,12 +208,11 @@
         <div class="switch">◀ ◀ ◀ &nbsp;여 기 가 &nbsp;스 위 치 &nbsp;지 점 &nbsp;— 아래는 두 루프가 동일 &nbsp;▶ ▶ ▶</div>
 
         <div class="band thick" style="--c:var(--ours);--cs:var(--ours-soft);--ci:var(--ours-ink)">
-          <div class="band-hd"><b>SiLS 소유 — 시뮬레이터가 바뀌어도 재빌드 없음</b><span>루프 A 와 <b>완전 동일</b></span></div>
+          <div class="band-hd"><b>SiLS 소유 — 단일 <code>vehicle_interface</code> vECU 코어</b><span><code>SILS_BACKEND</code> 로 모드 전환</span></div>
           <div class="nodes">
-            <div class="node"><b>idl/dds/sils/</b><i>정규 계약 — <code>EgoState</code> · <code>VehicleControl</code> · <code>ControlTarget</code> · <code>TickControl</code></i></div>
-            <div class="node"><b>service/sils/vecu/</b><i>vECU 런타임 — <code>IVehicleBehavior</code> · <code>IClockSource</code> · <code>VehicleWireCodec</code></i></div>
-            <div class="node"><b>run_coordinator</b><i>ClockMaster — <code>TickGrant</code>/<code>TickComplete</code> barrier</i></div>
-            <div class="node"><b>config/sils/channelmap/</b><i><code>sils/ego/state</code> · <code>sils/ego/cmd</code> — <b>토픽이 우리 것</b></i></div>
+            <div class="node"><b>idl/dds/ros2/ · sils/</b><i>Autoware · MORAI · CARLA 네이티브 IDL &amp; 정준 계약</i></div>
+            <div class="node"><b>service/sils/vecu/</b><i><code>AutowareFastDdsAdapter</code> · <code>VehicleInterfaceCore</code> · <code>IPlantBackend</code></i></div>
+            <div class="node"><b>vehicle_interface</b><i>단일 vECU 바이너리 (<code>CanonicalDdsBackend</code> 로 SS_v2 호환)</i></div>
             <div class="node"><b>tools/sils/conformance/</b><i><code>validate_trace</code> → <code>evaluate</code> → <code>gate.py</code> → verdict/junit</i></div>
             <div class="node"><b>compare_golden</b><i>회귀 — <code>gate_plant()</code> 로 <b>플랜트별 격리</b></i></div>
           </div>
@@ -248,65 +247,42 @@
 
   <!-- ============================ LOOP A ============================ -->
   <section>
-    <h2>루프 A — MORAI 경로</h2>
+    <h2>루프 A — MORAI · CARLA · InProcess 경로 (직접 백엔드 통합 완료)</h2>
     <p style="color:var(--muted);font-size:14.5px;margin-top:0">
-      답하는 질문: <b>“실제 도입 대상 시뮬레이터에서 우리 vECU 가 도는가”</b>
+      답하는 질문: <b>“도입 대상 시뮬레이터(MORAI·CARLA) 및 단독 물리모델에서 단일 vECU 가 Autoware 와 폐루프로 도는가”</b>
     </p>
 
     <div class="card">
       <div class="stack">
 
         <div class="band" style="--c:var(--vend);--cs:var(--vend-soft);--ci:var(--vend-ink)">
-          <div class="band-hd"><b>외부 상용 — MORAI</b><span>내부 접근 <b>불가</b> · 막히면 벤더 문의뿐</span></div>
+          <div class="band-hd"><b>외부 시뮬레이터 — MORAI Sim / CARLA Sim (또는 내장 InProcess)</b><span>SILS_BACKEND 로 선택</span></div>
           <div class="nodes">
-            <div class="node"><b>MORAI 시나리오 러너</b><i>⚠ <code>.xosc</code> 를 받는지 <b>미확인</b> <span class="pill p-vend">A1-3</span></i></div>
-            <div class="node"><b>MORAI 플랜트</b><i>차량 동역학·센서 — 러너와 <b>한 덩어리</b></i></div>
-            <div class="node"><b>시계</b><i>⚠ 외부 스텝 제어 지원 <b>미확인</b> <span class="pill p-vend">A1-1 · BR-C-1</span></i></div>
-            <div class="node ghost"><b>Autoware</b><i>루프 A 도 동일하게 비동기</i></div>
+            <div class="node"><b>MORAI Sim</b><i><code>rt/ctrl_cmd</code> · <code>rt/lamps</code> ↔ <code>rt/Ego_topic</code> (<code>morai_msgs</code>)</i></div>
+            <div class="node"><b>CARLA + carla_ros_bridge</b><i><code>rt/carla/&lt;role&gt;/vehicle_control_cmd</code> ↔ <code>vehicle_status</code></i></div>
+            <div class="node"><b>InProcessPlantBackend</b><i>내장 2자유도 자전거 물리 모델 (외부 시뮬레이터 0 의존성)</i></div>
+            <div class="node ghost"><b>Autoware Universe</b><i><code>rt/control/command/*</code> ↔ <code>rt/vehicle/status/*</code> 직접 연결</i></div>
           </div>
         </div>
 
-        <div class="flow">▲▼ &nbsp;ROS2 토픽 ↔ DDS 정규 계약 &nbsp;<b style="color:var(--oss-ink)">⚠ 단위 변환이 있다</b> &nbsp;▲▼</div>
-
-        <div class="band dashed" style="--c:var(--adpt);--cs:var(--adpt-soft);--ci:var(--adpt-ink)">
-          <div class="band-hd"><b>어댑터 — 우리가 만들지만 SiLS 밖</b><span>컨테이너 1개 · 이것만 교체된다</span></div>
-          <div class="nodes">
-            <div class="node warn"><b>MORAI ↔ DDS 어댑터</b><i>⚠ deg→rad, km/h→m/s, accel/brake 정규화 <span class="pill p-adpt">A2-1</span></i></div>
-            <div class="node"><b>종방향 명령 매핑</b><i><code>longlCmdType</code> 에 m/s² 모드가 있나 <span class="pill p-vend">A1-2</span></i></div>
-          </div>
-        </div>
-
-        <div class="switch">◀ ◀ ◀ &nbsp;여 기 가 &nbsp;스 위 치 &nbsp;지 점 &nbsp;— 아래는 두 루프가 동일 &nbsp;▶ ▶ ▶</div>
+        <div class="flow">▲▼ &nbsp;FastDDS 네이티브 토픽 직접 통신 · Anti-Corruption 변환 내장 &nbsp;▲▼</div>
 
         <div class="band thick" style="--c:var(--ours);--cs:var(--ours-soft);--ci:var(--ours-ink)">
-          <div class="band-hd"><b>SiLS 소유 — 루프 B 와 바이트 단위로 같은 것</b><span>동일 바이너리 · 동일 채널맵 · 동일 게이트</span></div>
+          <div class="band-hd"><b>SiLS 소유 — 단일 <code>vehicle_interface</code> vECU 내장 어댑터 계층 (구현 완료 ✅)</b><span>외부 브리지 컨테이너 불필요</span></div>
           <div class="nodes">
-            <div class="node"><b>idl/dds/sils/</b><i>정규 계약 — 변경 없음</i></div>
-            <div class="node"><b>service/sils/vecu/</b><i>vECU 런타임 — <b>재빌드 없음</b></i></div>
-            <div class="node"><b>run_coordinator</b><i>ClockMaster barrier — 참가자 집합만 다름</i></div>
-            <div class="node"><b>config/sils/channelmap/</b><i>같은 <code>ego-min.yaml</code></i></div>
-            <div class="node"><b>tools/sils/conformance/</b><i>같은 게이트</i></div>
-            <div class="node warn"><b>compare_golden</b><i>⚠ golden 은 <b>MORAI 전용 세트</b> — 섞으면 exit 2</i></div>
+            <div class="node"><b><code>MoraiBackend</code> <span class="pill p-ours">구현완료</span></b><i><code>deg→rad</code> · <code>km/h→m/s</code> · <code>longl_cmd_type=1/2/3</code> 지원</i></div>
+            <div class="node"><b><code>CarlaBackend</code> <span class="pill p-ours">구현완료</span></b><i>조향 부호 반전(-)·정규화 · RPY·속도 복원</i></div>
+            <div class="node"><b><code>AutowareFastDdsAdapter</code> <span class="pill p-ours">구현완료</span></b><i>7종 제어 구독 / 7종 상태 발행 · <code>StampAnchor</code> 동기화</i></div>
+            <div class="node"><b><code>VehicleInterfaceCore</code> <span class="pill p-ours">구현완료</span></b><i>200ms 워치독 · 비상제동 · 조향/기어 안전 제한</i></div>
+            <div class="node"><b>단독 검증 &amp; 컨테이너</b><i><code>run_tests.sh</code> (112 PASS) · <code>oss-mmf-sils-vecu</code></i></div>
           </div>
         </div>
 
       </div><!-- /stack -->
-
-      <h3>루프 A 에는 자동 판정 경로가 없다</h3>
-      <div class="stack">
-        <div class="band dashed" style="--c:var(--muted);--cs:var(--surface-2);--ci:var(--muted)">
-          <div class="band-hd"><b>판정 기준을 손으로 저작해야 한다</b><span>A1-3 가 “X” 로 답하면 확정</span></div>
-          <div class="nodes">
-            <div class="node"><b>requirements.yaml</b><i>사람이 작성 · 시나리오와 <b>어긋날 여지가 있다</b></i></div>
-          </div>
-        </div>
-      </div>
     </div>
 
     <div class="note">
-      <b>루프 A 의 위험은 배선이 아니라 단위다.</b> <code>deg</code> 를 <code>rad</code> 로 안 바꾸면
-      값이 <b>57.3배</b>로 들어오는데, 코드는 아무 데서도 실패하지 않고 <b>판정만 조용히 틀린다</b>.
-      MORAI 는 안을 못 여니 이런 것을 소스로 확인할 수 없다 — <b>B 를 먼저 하는 이유</b>다.
+      <b>단위·좌표계 변환 격리:</b> MORAI(<code>deg</code>, <code>km/h</code>)와 CARLA(우회전 양수, 쿼터니언·RPY/스칼라 속도)의 규약 차이는 <code>morai_mapping.hpp</code> · <code>carla_mapping.hpp</code> 순수 함수로 분리해 <code>test_plant_backends_mapping.cpp</code>(33 checks)로 100% 단위 검증합니다.
     </div>
   </section>
 
@@ -315,92 +291,77 @@
     <h2>두 경로 비교</h2>
     <div class="card">
       <div class="tw"><table>
-        <thead><tr><th style="width:20%"></th><th style="width:40%">루프 B — Web.Auto 시나리오</th><th style="width:40%">루프 A — MORAI</th></tr></thead>
+        <thead><tr><th style="width:20%"></th><th style="width:40%">루프 B — Web.Auto (<code>SS_v2</code>)</th><th style="width:40%">루프 A — MORAI / CARLA / InProcess</th></tr></thead>
         <tbody>
           <tr><td><b>시뮬레이터</b></td>
               <td><code>scenario_simulator_v2</code> <span class="pill p-oss">오픈소스</span></td>
-              <td>MORAI <span class="pill p-vend">상용</span></td></tr>
+              <td>MORAI <span class="pill p-vend">상용</span> · CARLA <span class="pill p-oss">오픈소스</span> · InProcess <span class="pill p-ours">내장</span></td></tr>
           <tr><td><b>자극원</b></td>
               <td>Web.Auto Editor 저작 <code>.xosc</code></td>
-              <td>MORAI 시나리오 러너</td></tr>
+              <td>MORAI/CARLA 시나리오 · 테스트 하네스</td></tr>
           <tr><td><b>판정 기준</b></td>
-              <td><b>같은 <code>.xosc</code> 에서 자동 추출</b></td>
-              <td>별도 저작 (어긋날 여지)</td></tr>
-          <tr><td><b>막혔을 때</b></td>
-              <td><b>소스를 읽어 푼다</b> — B1-1 이 실제로 그랬다</td>
-              <td><b>벤더 답변을 기다린다</b> — A1-1~A1-4</td></tr>
-          <tr><td><b>시간/결정론</b></td>
-              <td>조사 완료 — 그대로는 L3 불가, <b>개조하면 가능</b> (W3)</td>
-              <td><b>미확인</b> — BR-C-1 답에 종속</td></tr>
-          <tr><td><b>예상 fidelity</b></td>
-              <td><b>B-det L3</b> / B-full L0~L1</td>
-              <td>L0 ~ L3 (A1-1 에 종속)</td></tr>
-          <tr><td><b>어댑터 난이도</b></td>
-              <td>낮음 — rad·m/s² 이미 1:1</td>
-              <td><b>높음</b> — 단위 변환 3종 + 명령 모드</td></tr>
-          <tr><td><b>우리 코드 변경</b></td>
+              <td><b>같은 <code>.xosc</code> 에서 자동 추출</b> + conformance gate</td>
+              <td>단위·통합 테스트 (<code>run_tests.sh</code> 112 checks) + 시나리오 평가</td></tr>
+          <tr><td><b>연동 방식</b></td>
+              <td><code>CanonicalDdsBackend</code> (<code>adapters/ss2</code> 3종 경유 가능)</td>
+              <td><b><code>vehicle_interface</code> 내장 직접 FastDDS 통신</b> (외부 브리지 0)</td></tr>
+          <tr><td><b>변환·안전 계층</b></td>
+              <td><code>ss2_ego_bridge</code> / <code>ss2_control_bridge</code></td>
+              <td><code>MoraiBackend</code> / <code>CarlaBackend</code> / <code>VehicleInterfaceCore</code></td></tr>
+          <tr><td><b>vECU 바이너리</b></td>
               <td colspan="2" style="text-align:center;background:var(--ours-soft);color:var(--ours-ink);font-weight:700">
-                양쪽 모두 <b>0</b> — IDL · vECU · barrier · 게이트 전부 그대로</td></tr>
+                단일 <code>vehicle_interface</code> 바이너리 공유 — <code>SILS_BACKEND</code> 환경변수로 런타임 전환</td></tr>
         </tbody>
       </table></div>
     </div>
 
     <div class="keyed">
-      <b>이 그림의 결론 한 줄.</b> 두 경로의 차이는 전부 <b>스위치 지점 위쪽</b>에 있다.
-      아래쪽(SiLS 소유)은 같은 바이너리·같은 채널맵·같은 게이트라서, <b>둘을 병행해도 유지 비용이
-      두 배가 되지 않는다</b>. 대신 <b>판정 결과를 섞으면 안 되므로</b> golden 을 플랜트별로 격리한다.
+      <b>이 그림의 결론 한 줄.</b> 단일 <code>vehicle_interface</code> vECU 바이너리와 독립 도커 이미지(<code>oss-mmf-sils-vecu</code>) 하나만으로 <code>InProcess</code>·<code>MORAI</code>·<code>CARLA</code>·<code>SS_v2(Canonical)</code> 루프를 모두 재컴파일 없이 실행·검증할 수 있습니다.
     </div>
   </section>
 
   <!-- ============================ SCOPE SUMMARY ============================ -->
   <section>
-    <h2>우리 scope — 경계 요약</h2>
+    <h2>우리 scope — 경계 요약 (현행화)</h2>
     <div class="card">
       <div class="tw"><table>
-        <thead><tr><th style="width:16%">구분</th><th style="width:34%">무엇</th><th style="width:50%">경로 · 근거</th></tr></thead>
+        <thead><tr><th style="width:18%">구분</th><th style="width:32%">무엇</th><th style="width:50%">경로 · 근거</th></tr></thead>
         <tbody>
           <tr><td><span class="pill p-ours">SiLS 소유</span></td>
-              <td>정규 계약 IDL</td>
-              <td><code>idl/dds/sils/</code> — <code>EgoState</code> · <code>VehicleControl</code> · <code>ControlTarget</code> · <code>TickControl</code></td></tr>
+              <td>Autoware · 백엔드 IDL</td>
+              <td><code>idl/dds/ros2/{autoware_*,tier4_*,morai_msgs,carla_msgs}/</code> · <code>idl/dds/sils/</code></td></tr>
           <tr><td><span class="pill p-ours">SiLS 소유</span></td>
-              <td>vECU 런타임 · ClockMaster</td>
-              <td><code>service/sils/vecu/</code> · <code>service/sils/run_coordinator/</code></td></tr>
+              <td>단일 vECU · 백엔드 · 코어</td>
+              <td><code>service/sils/vecu/</code> · <code>examples/vehicle-interface/</code> (단일 바이너리 <code>vehicle_interface</code>)</td></tr>
           <tr><td><span class="pill p-ours">SiLS 소유</span></td>
-              <td>판정 게이트 · 트레이스 계약</td>
-              <td><code>tools/sils/conformance/</code> · trace schema v1 · <code>tools/sils/ci/sils-ci.sh</code></td></tr>
+              <td>판정 게이트 · 단위/통합 테스트</td>
+              <td><code>vehicle-interface/test/run_tests.sh</code> (112 PASS) · <code>tools/sils/conformance/</code></td></tr>
           <tr><td><span class="pill p-ours">SiLS 소유</span></td>
-              <td>토폴로지 · 채널맵</td>
-              <td><code>tools/sils/topology_compiler/</code> · <code>config/sils/channelmap/</code></td></tr>
-          <tr><td><span class="pill p-adpt">우리가 만듦<br>(SiLS 밖)</span></td>
-              <td>시뮬레이터 어댑터</td>
-              <td>루프 B <span class="pill p-adpt">B2-1</span> · 루프 A <span class="pill p-adpt">A2-1</span> — rclcpp 노드, 컨테이너 1개</td></tr>
+              <td>독립 vECU Docker 이미지</td>
+              <td><code>docker/Dockerfile.rel</code> (<code>runtime-mmf-sils-vecu</code>) · <code>docker/build_local.sh --sils-vecu-only</code></td></tr>
+          <tr><td><span class="pill p-adpt">루프 B 전용<br>(SiLS 밖)</span></td>
+              <td><code>SS_v2</code> 어댑터 (잔존 3종)</td>
+              <td><code>adapters/ss2/</code> — <code>ss2_ego_bridge</code> · <code>ss2_control_bridge</code> · <code>aw_localization_bridge</code> (기존 <code>aw_control_target</code>/<code>aw_vehicle_status</code>/<code>aw_ego_state</code> 삭제 완료)</td></tr>
           <tr><td><span class="pill p-oss">외부 OSS</span></td>
-              <td><code>scenario_simulator_v2</code></td>
-              <td>온프렘 셀프호스팅. 결정론이 필요하면 <b>fork 또는 상류 기여</b> <span class="pill p-oss">W3 · B2-2</span></td></tr>
+              <td><code>scenario_simulator_v2</code> / CARLA</td>
+              <td>온프렘 시뮬레이터 런타임</td></tr>
           <tr><td><span class="pill p-vend">외부 상용</span></td>
-              <td>MORAI</td>
-              <td>내부 접근 불가 — <b>A1-1~A1-4 벤더 확인이 선행</b></td></tr>
-          <tr><td><span class="pill p-vend">클라우드</span></td>
-              <td>Web.Auto</td>
-              <td><b>고치지 않는다 · 실행에 쓰지 않는다.</b> <code>.xosc</code> 자산만 반출</td></tr>
+              <td>MORAI · Web.Auto</td>
+              <td>상용 시뮬레이터 런타임 · Web.Auto 클라우드(<code>.xosc</code> 자산)</td></tr>
         </tbody>
       </table></div>
     </div>
 
     <div class="note">
-      <b>가장 자주 나오는 오해.</b> “Web.Auto 를 고쳐서 붙인다” 가 아니다. Web.Auto 는 클라우드 SaaS 라
-      접근 자체가 불가능하고, 필요하지도 않다. 우리가 patch 를 고민하는 대상은
-      <b>온프렘에서 우리가 띄우는 오픈소스 <code>scenario_simulator_v2</code></b> 이며,
-      그중에서도 <code>traffic_simulator</code> 의 <code>updateFrame()</code> 구동부와
-      <code>openscenario_interpreter</code> 의 <code>create_wall_timer</code> 두 곳이다.
+      <b>가장 자주 나오는 오해.</b> “Web.Auto 를 고쳐서 붙인다” 가 아닙니다. Web.Auto 는 <code>.xosc</code> 자산 원천이며, 온프렘 루프 B는 <code>scenario_simulator_v2</code> 를, 루프 A는 단일 <code>vehicle_interface</code> vECU 내 <code>MoraiBackend</code> / <code>CarlaBackend</code> / <code>InProcessPlantBackend</code> 를 직접 사용합니다.
     </div>
   </section>
 
   <footer>
-    정본: sils-simulator-loops.md · 이 html 은 손으로 만든 시각 요약이라 문구가 뒤처질 수 있다<br>
-    기준 commit: c183738 (2026-08-06) · 관련: sils-real-bridge-requirements.md · sils-morai-plant-adapter-design.md
+    정본: sils-simulator-loops.md · 현행화 완료 (2026-11-16) · 관련: sils-vehicle-interface-autoware.md · sils-morai-plant-adapter-design.md · sils-carla-plant-adapter-design.md
   </footer>
 
+<div id="sils-doc-stamp" style="max-width:1100px;margin:2rem auto 1.5rem;padding:.75rem 1rem;border-left:3px solid #0b8f82;background:rgba(11,143,130,.08);font:13px/1.6 system-ui,-apple-system,sans-serif;color:inherit;opacity:.9"><strong>현행화 완료 (2026-11-16):</strong> 단일 <code>vehicle_interface</code> vECU, <code>IPlantBackend</code>(MORAI·CARLA·InProcess·Canonical) 직접 FastDDS 연동, 외부 Autoware 브리지 제거 및 <code>ControlTarget.idl</code> 폐기 반영. 정본: <a href="sils-simulator-loops.md">sils-simulator-loops.md</a>.</div>
 </div>
 </body>
 </html>

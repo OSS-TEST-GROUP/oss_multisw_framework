@@ -4,6 +4,11 @@
 namespace general {
 namespace adsw_manager {
 
+namespace {
+// adsw_manager 가 직접 만드는 컨테이너의 로그 상한(compose 의 x-logging 과 같은 값, #318).
+constexpr const char* kDockerLogOpts = "--log-opt max-size=50m --log-opt max-file=5";
+}  // namespace
+
 ContainerController::ContainerController() {
     LOG_DEBUG("ContainerController create");
 }
@@ -194,7 +199,8 @@ bool ContainerController::StartDockerContainer(const std::shared_ptr<Container>&
     // own CMD, e.g. an Autoware role start script) come from the YAML container
     // spec — see Container::SetExtraArgs/SetCommandArgs. Empty for the classic
     // adsw-test-app model, which keeps the original bare-run behaviour.
-    std::string run_cmd = "docker run -d --init --name " + container->GetName();
+    // 로그 상한 — 도커 기본값은 무제한이다(#318). YAML extra_args 에 --log-opt 가 있으면 그것이 이긴다(뒤에 온다).
+    std::string run_cmd = "docker run -d --init " + std::string(kDockerLogOpts) + " --name " + container->GetName();
     for (const auto& arg : container->GetExtraArgs()) {
         run_cmd += " " + arg;
     }

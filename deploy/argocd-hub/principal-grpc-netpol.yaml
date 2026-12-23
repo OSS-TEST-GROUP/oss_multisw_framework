@@ -1,0 +1,16 @@
+# argocd-agent v0.11.0 의 argocd-agent-redis-proxy NetworkPolicy 가 principal 파드를 고르면서
+# 6379(redis proxy) 만 열어 둔다 — NetworkPolicy 를 집행하는 클러스터에선 agent 의 gRPC(8443)가 막힌다.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: argocd-agent-principal-grpc
+  namespace: argocd
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-agent-principal
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8443

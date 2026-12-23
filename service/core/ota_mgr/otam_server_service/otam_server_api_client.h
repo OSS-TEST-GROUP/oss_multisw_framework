@@ -13,6 +13,12 @@ public:
     virtual void SetAuthToken(const std::string& token) = 0;
     virtual void AddHeader(const std::string& key, const std::string& value) = 0;
     virtual void RemoveHeader(const std::string& key) = 0;
+
+    // HTTP status of the most recent request (0 = transport failed / unknown).
+    // Callers need this to tell 401-expired-token apart from a malformed body:
+    // every method above returns only the payload, so without it an auth
+    // failure is indistinguishable from a parse error.
+    virtual long LastHttpCode() const { return 0; }
 };
 
 #endif //OTAM_SERVER_API_CLIENT_H_

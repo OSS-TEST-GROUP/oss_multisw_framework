@@ -33,8 +33,8 @@ class MessageTransmitter {
     explicit MessageTransmitter(std::shared_ptr<ServiceExecutor> service_executor);
     virtual ~MessageTransmitter();
 
-    bool Initialize();
-    void Finalize();
+    virtual bool Initialize();
+    virtual void Finalize();
 
     int64_t AddSubscriber(const std::string& name, ExecutorFunctionType func, ReceiveMessageCreator creator);
     void RemoveSubscriber(uint64_t subscriber_id);

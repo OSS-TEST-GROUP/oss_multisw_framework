@@ -1,9 +1,15 @@
 # vECU 아비트레이션 — 여럿이 낸 명령을 하나로 만드는 규칙
 
-> 2026-08-12 · 설계 + **구현·실측 완료** (§8)
-> 선행 실측: [`evidence/multi-vecu-bus-2026-08-12.md`](evidence/multi-vecu-bus-2026-08-12.md)
-> 관련: [`sils-vehicle-interface-autoware.md`](sils-vehicle-interface-autoware.md)(VCU 설계) ·
-> [`sils-integration-topology.md` §3](sils-integration-topology.md)(채널 규칙)
+> 최초 작성: 2026-08-12 (다중 ECU 버스 아비트레이션 실측 기록)  
+> **현행화: 2026-11-20 — 단일 `vehicle_interface` vECU 통합 및 3단계 우선순위 안전 코어로 계승**  
+> 관련: [`sils-vehicle-interface-autoware.md`](sils-vehicle-interface-autoware.md) · [`sils-integration-topology.md`](sils-integration-topology.md)
+
+> **[2026-11-20 아키텍처 전환 및 레거시 정리 안내]**  
+> 본 문서의 다중 ECU 분산 채널(`sils/ego/steer_cmd`, `sils/ego/cmd_{adaptive,classic,plainc}`)과 외부 VCU 아비트레이션 PoC는 **단일 `vehicle_interface` 바이너리** 내의 [`VehicleInterfaceCore`](../../service/sils/vecu/src/vehicle_interface_core.hpp) 로 통합되었습니다.
+> - **현행 우선순위 아비트레이션**: `Emergency > Safe-Stop (200ms watchdog / !engaged) > Autoware Control`
+> - **상시 안전 제한 기본값**: 조향 클램프 `±0.6 rad`(`SILS_VI_STEER_LIMIT`), 조향 레이트 `1.5 rad/s`(`SILS_VI_MAX_STEER_RATE`), 가감속 `[-5.0, 3.0] m/s²`, 비상/세이프스톱 감속 `-3.0 m/s²`(`SILS_VI_SAFE_DECEL`), 기어 인터록 `|vx| > 0.1 m/s`
+> - **레거시 정리 반영**: 단일 `vehicle_interface` 전환 후 미사용 레거시였던 `vehicle_interface_behavior.hpp`, `test_arbitration.cpp` 및 `VehicleInterfaceCore::Step()`의 미배선 `peer_requests`/`peer_arbitrated` 인자는 코드에서 제거되었으며, 현행 안전 코어 및 백엔드 검증은 [`run_tests.sh`](../../service/sils/examples/vehicle-interface/test/run_tests.sh) 3종 스위트(**112 checks PASS** = `core` 38 + `mapping` 33 + `fastdds_integration` 41)로 수행됩니다.  
+> 아래 §1~§8 본문은 당시 다중 ECU 분산 구조 기준의 설계 원리와 실험 근거를 보존합니다.
 
 ## 0. 먼저, 스펙이 없다는 사실부터
 
@@ -177,12 +183,9 @@ arbitration:
 
 | 파일 | 무엇 | |
 |---|---|---|
-| `service/sils/vecu/src/vehicle_behavior.hpp` | `ControlRequest` + `VehicleBehaviorContext.requests[]` | ✅ |
-| `service/sils/vecu/src/vehicle_wire.hpp` | `TakeControl()` — `VehicleControl` **읽기** 경로(전에는 쓰기만) | ✅ |
-| `service/sils/vecu/src/vehicle_run.hpp` | 세 번째 in 채널 종류 바인딩 + ZOH 유지 + `arbitrated` 트레이스 | ✅ |
-| `service/sils/examples/vehicle-interface/src/vehicle_interface_behavior.hpp` | `min`/`clamp` + 결정 기록 | ✅ |
-| `config/sils/channelmap/multi/vcu-arbitration.yaml` | in 채널 추가 (config 만) | ✅ |
-| `service/sils/examples/vehicle-interface/test/test_arbitration.cpp` | 불변식 검사 30개, ROS·DDS 없이 | ✅ |
+| `service/sils/vecu/src/vehicle_interface_core.hpp` | ✅ **현행 통합 코어** (3단계 우선순위 + 상시 클램프/기어 인터록/워치독) | ✅ |
+| *(폐기/제거됨)* `vehicle_interface_behavior.hpp` · `test_arbitration.cpp` | 단일 `vehicle_interface` 전환 후 레거시 피어 중재 PoC 정리로 제거 (`run_tests.sh` 3종 스위트 112 checks PASS로 대체) | ♻️ 폐기 |
+| *(레거시 통합/제거)* `vehicle_behavior.hpp` / `vehicle_wire.hpp` / `vehicle_run.hpp` | 2026-11 단일 vECU 통합 과정에서 `vehicle_interface_core.hpp` 및 `autoware_fastdds_port.hpp`로 대체됨 (`vehicle_wire.hpp`는 레거시 툴 호환용 유지) | ♻️ 통합 |
 
 ---
 

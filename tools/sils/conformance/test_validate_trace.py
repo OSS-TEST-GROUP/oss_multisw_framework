@@ -27,6 +27,8 @@ class ValidateTraceTest(unittest.TestCase):
         self.assertIn("run_start", self.schema["events"])
         self.assertIn("plant_step", self.schema["events"])
         self.assertIn("wire_start", self.schema["events"])
+        self.assertIn("status_published", self.schema["events"])
+        self.assertIn("teardown", self.schema["events"])
 
     # --- well-formed events pass ------------------------------------------
     def test_valid_vecu_events_pass(self):
@@ -37,6 +39,23 @@ class ValidateTraceTest(unittest.TestCase):
             '{"run_id":"r","event":"plant_step","instance_id":"i","seq":3,"wall_time_ms":1,"topic":"t","tick_seq":3,"sim_time_ns":0,"dt_ns":1,"feedback_in":0.0,"command":1.5,"output":0.7}',
         ]
         self.assertEqual(self.run_lines(lines), [])
+
+    def test_valid_status_published_and_teardown_pass(self):
+        lines = [
+            '{"run_id":"r","event":"status_published","instance_id":"i","wall_time_ms":1,"tick_seq":1,"sim_time_ns":50000000,"speed_mps":0.0,"gear":3}',
+            '{"run_id":"r","event":"teardown","instance_id":"i","wall_time_ms":2,"ticks":1}',
+        ]
+        self.assertEqual(self.run_lines(lines), [])
+
+    def test_status_published_and_teardown_missing_required_fields(self):
+        missing_tick_seq = [
+            '{"run_id":"r","event":"status_published","instance_id":"i","wall_time_ms":1}',
+        ]
+        self.assertEqual(kinds(self.run_lines(missing_tick_seq)), ["missing-field"])
+        missing_ticks = [
+            '{"run_id":"r","event":"teardown","instance_id":"i","wall_time_ms":2}',
+        ]
+        self.assertEqual(kinds(self.run_lines(missing_ticks)), ["missing-field"])
 
     def test_extra_fields_allowed(self):
         # forward-compatible: unknown extra fields are fine.

@@ -47,6 +47,7 @@ class OtamDiagnosticService;
    * @see Service
    */
   class OtamClientService : public OtamService {
+      friend class OtamClientServiceTest;
   public:
       /**
        * @brief Default constructor

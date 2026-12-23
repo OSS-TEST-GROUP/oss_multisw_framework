@@ -353,8 +353,8 @@ FMU, parameter, mapping, step size, importer 또는 compiler가 달라지면 기
 ## 6. 실행 레시피
 
 ```bash
-# 1) FMU 지원 빌드 (fmi4c 정적 링크; 없으면 FetchContent 로 clone → 빌드 컨테이너 네트워크 필요)
-SILS_ENABLE_FMU=ON ./build.sh --build-sils          # (+ --aarch64 등)
+# 1) FMU + VISS 레거시 프로브 지원 빌드 (fmi4c 정적 링크 + SILS_BUILD_LEGACY_TOOLS=ON)
+SILS_ENABLE_FMU=ON ./build.sh --build-sils -- -DSILS_BUILD_LEGACY_TOOLS=ON
 
 # 2) 샘플 FMU 확보 (Modelica Association Reference-FMUs)
 curl -LO https://github.com/modelica/Reference-FMUs/releases/download/v0.0.40/Reference-FMUs-0.0.40.zip

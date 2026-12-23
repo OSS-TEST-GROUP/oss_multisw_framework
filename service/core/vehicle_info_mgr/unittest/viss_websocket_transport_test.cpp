@@ -833,6 +833,13 @@ TEST_F(VissWebsocketTransportTest, HandleHttp_AllMethodsAndFilters) {
     EXPECT_EQ(transport->handle_http(dummy_wsi, nullptr, 0), -1);
 }
 
+TEST_F(VissWebsocketTransportTest, RequestData_Print_NullDoc) {
+    RequestData req;
+    req.requestId = "null-doc-req";
+    req.request_doc.reset();
+    EXPECT_NO_THROW(req.print());
+}
+
 
 
 

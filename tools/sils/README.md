@@ -3,6 +3,7 @@
 MMF(oss_multisw_framework) 위에서 **SiLS(Software-in-the-Loop) 가상 ECU** 를 컴파일·실행·판정·회귀검사하는 도구 모음이다. 아키텍처 확정본은 **v3 Final** 문서(`docs/sils/sils-virtual-ecu-architecture-v3.md`)이며, 아래 코드의 `§n` 주석은 모두 그 문서의 절 번호를 가리킨다.
 
 > **검증 상태 (중요).** 이 디렉터리의 Python/shell 도구 계층은 **샌드박스에서 실제 실행·테스트까지 완료**되어 있다(아래 "테스트" 참조). `service/sils/` 의 C++ vECU 본체는 FastDDS 툴체인이 있는 Linux(x86_64)에서 **컴파일 + 실제 DDS 왕복이 검증**되었고, `evaluate.py` 가 자동 부여하는 fidelity **L0·L1·L3 를 실런타임 trace 로 판정 완료**(2026-07 실측): local·docker 두 백엔드 `run_pass`, 병렬 격리·Fleet(vECU 3개), lockstep 결정론(§8), 입력 스테이징·replay(§7), 행동 상태기계 동작, **플랜트 폐루프(§11 L3, AnalyticPlant)를 두 번 독립 실행해 sim_time·궤적이 소수점까지 재현**(compare_golden MATCH). 실행이라 드러난 결함 3건도 수정: docker `--ipc=host`, late-join verifier 용 `TRANSIENT_LOCAL`, lockstep golden 의 벽시계 latency 스킵. 도구 계층은 바이너리 없이도 dry-run·사전 캡처 trace 로 전 구간을 검증할 수 있게 설계되었다.
+> 또한 SiLS 환경 런타임 제어기인 **general `adsw_manager`**(`BUILD_ADSW_MGR_GENERAL`)는 `MwType::MW_NATIVE` 지원 및 단위 테스트를 기존 8건에서 **169건**으로 대폭 확장하여 **라인 커버리지 78.7%, 정적 분석 P1 0건**을 달성·검증 완료했다(2026-08-26 실측).
 >
 > **L2 는 자동 판정되지 않는다.** `evaluate.py` 의 `fidelity_evidenced` 는 L0·L1·L3·L4(parity 경유)만 발급하며 `_bump("L2")` 는 존재하지 않는다. §11 L2 의 대표 검증인 golden scenario 비교는 `gate.py` 밖의 별도 스테이지(`sils-ci.sh` stage 5 → `compare_golden.py`)이고 `MATCH`/`REGRESSION` 만 낸다. 위 행동 상태기계 런이 `MATCH` 로 재현된 것은 **회귀 증거**이지 자동 L2 등급이 아니다. 자세한 경계는 [architecture-v3 §11](../../docs/sils/sils-virtual-ecu-architecture-v3.md) 주의 박스 참조.
 
@@ -57,13 +58,17 @@ service/sils/vecu/descriptors/*.yaml       (ECU Descriptor, §9.2)
 | [conformance/parity.py](conformance/parity.py) | **L4 target parity** 판정: SiLS trace vs 실-타깃 레퍼런스 trace 비교(신호별 tolerance·timing) + attestation 게이트(arch/gateway/protocol). PARITY=L4 / PARITY_UNATTESTED=L3 / DIVERGENCE. golden(SiLS-vs-SiLS 재현성)과 달리 타깃이 authority | §11 | [12](conformance/test_parity.py) |
 | [ci/sils-ci.sh](ci/sils-ci.sh) | 위 전부를 한 진입점으로: lint→compile→run→evaluate→junit→compare→**parity(L4)→capture-golden**. 단계별 skip(`--parity-target/-contract`, `--capture-golden-dir`) | §9~§16 | [18](ci/test_sils_ci.sh) |
 
-Run Coordinator 본체(Phase 1)는 도구가 아니라 서비스라 `service/` 에 있다:
+Run Coordinator 본체(Phase 1) 및 관련 런타임 서비스는 도구가 아니라 `service/` 에 있다:
+
+> **2026-11 빌드 변경 안내**: 현재 기본 `--build-sils` 빌드는 통합 vECU 단일 바이너리 [`vehicle_interface`](../../service/sils/examples/vehicle-interface/README.md) 만을 생성한다. 아래 `sils_vecu_viss_probe` · `sils_vecu_viss_verify` 및 레거시 픽스처/체커는 CMake 옵션 `-DSILS_BUILD_LEGACY_TOOLS=ON` 을 지정할 때만 빌드된다.
 
 | 파일 | 역할 |
 |---|---|
+| [service/sils/examples/vehicle-interface/src/main.cc](../../service/sils/examples/vehicle-interface/src/main.cc) | **표준 vECU (`vehicle_interface`)**: Autoware FastDDS 직결 7 Sub / 7 Pub + `VehicleInterfaceCore` + 4종 플랜트 백엔드 (기본 빌드 산출물) |
 | [service/sils/run_coordinator/run_phase1.sh](../../service/sils/run_coordinator/run_phase1.sh) | Run Coordinator: `start`(local/docker 백엔드) · `fleet`(다중 vECU) · `cleanup` · `reap`(고아 run 회수, §14.4) |
-| [service/sils/vecu/src/viss_probe_main.cc](../../service/sils/vecu/src/viss_probe_main.cc) | vECU probe: tick 루프를 IClockSource/IBehavior/IPlant 포트로 구동, `/VIN/Vehicle` 로 publish (C++, **빌드+실런타임 검증**) |
-| [service/sils/vecu/src/viss_verify_main.cc](../../service/sils/vecu/src/viss_verify_main.cc) | 독립 one-shot 구독 검증기 (C++, **빌드+실런타임 검증**) |
+| [service/sils/vecu/src/viss_probe_main.cc](../../service/sils/vecu/src/viss_probe_main.cc) | 레거시 VISS vECU probe (`SILS_BUILD_LEGACY_TOOLS=ON`): `/VIN/Vehicle` 로 publish |
+| [service/sils/vecu/src/viss_verify_main.cc](../../service/sils/vecu/src/viss_verify_main.cc) | 레거시 독립 one-shot 구독 검증기 (`SILS_BUILD_LEGACY_TOOLS=ON`) |
+| [service/extension/general/adsw_manager](../../service/extension/general/adsw_manager) | general `adsw_manager`: SiLS 환경 전용 네이티브 매니저 (`BUILD_ADSW_MGR_GENERAL`, `MwType::MW_NATIVE`, **단위테스트 169건/커버리지 78.7% 검증**) |
 | [clock_source.hpp](../../service/sils/vecu/src/clock_source.hpp) · [behavior.hpp](../../service/sils/vecu/src/behavior.hpp) · [plant.hpp](../../service/sils/vecu/src/plant.hpp) · [scenario.hpp](../../service/sils/vecu/src/scenario.hpp) | 헥사고날 포트: IClockSource(wall/lockstep) · IBehavior(viss-request/accumulate/p-controller) · IPlant(AnalyticPlant/ReplayPlant/FmuPlant) · IScenario(nominal/scheduled 결함주입) |
 
 ---

@@ -1,17 +1,16 @@
 @PACKAGE_INIT@
 
-# find_package(sils_vecu) config for out-of-tree consumers (docs/sils/sils-extension-model.md
-# T1-B). Provides the imported targets:
-#   sils::sils_vecu     -- port headers + FastDDS/fastcdr + TickControl (link this)
-#   sils::sils_viss_idl -- the VISS wire type (link additionally if you use viss_wire.hpp)
-#   sils::sils_tick_idl -- lockstep clock control type (pulled in by sils::sils_vecu)
+# find_package(sils_vecu) config for out-of-tree consumers.
+# Provides the imported targets:
+#   sils::sils_vecu        -- runtime & backend headers + FastDDS/fastcdr + TickControl
+#   sils::sils_tick_idl    -- lockstep clock control type (pulled in by sils::sils_vecu)
+#   sils::sils_vehicle_idl -- canonical EgoState/VehicleControl types
+#   sils::sils_ros2_idl    -- Autoware / MORAI / CARLA ROS 2 DDS types
 #
 # Usage:
 #   find_package(sils_vecu REQUIRED)
-#   add_executable(my_ecu main.cc)
-#   target_link_libraries(my_ecu PRIVATE sils::sils_vecu)            # custom wire type
-#   # or, for the built-in VISS wire:
-#   target_link_libraries(my_ecu PRIVATE sils::sils_vecu sils::sils_viss_idl)
+#   add_executable(my_vecu main.cc)
+#   target_link_libraries(my_vecu PRIVATE sils::sils_vecu sils::sils_vehicle_idl sils::sils_ros2_idl)
 
 include(CMakeFindDependencyMacro)
 find_dependency(fastcdr 2)

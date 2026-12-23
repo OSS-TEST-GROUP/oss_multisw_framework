@@ -54,11 +54,13 @@ std::shared_ptr<ServiceRegistry> LifecycleFactory::GetRegistry(){
 // F013 phantom-publisher guard — permissive no-op stubs for unit tests so
 // endpoint fixtures don't drop their own injected samples. The real prefix-
 // pinning logic lives in LifecycleFactory.cpp (exercised by integration tests).
+inline bool g_mock_is_known_adsw_publisher = true;
+
 void LifecycleFactory::SetKnownAdswPublisher(
         const eprosima::fastdds::dds::InstanceHandle_t&) {}
 bool LifecycleFactory::IsKnownAdswPublisher(
         const eprosima::fastdds::dds::InstanceHandle_t&) {
-    return true;
+    return g_mock_is_known_adsw_publisher;
 }
 
 } // namespace lifecycle_manager

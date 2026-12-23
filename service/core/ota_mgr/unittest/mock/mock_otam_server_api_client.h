@@ -20,6 +20,9 @@ class MockOtamServerApiClient : public OtamServerApiClient {
   MOCK_METHOD(void, SetAuthToken, (const std::string& token), (override));
   MOCK_METHOD(void, AddHeader, (const std::string& key, const std::string& value), (override));
   MOCK_METHOD(void, RemoveHeader, (const std::string& key), (override));
+  // 성공 판정이 본문이 아니라 HTTP 상태를 본다(ArgoCD 에러 봉투에도 status/message 가
+  // 들어 있어 본문만으로는 실패를 성공으로 오인한다). 그래서 상태도 모델링한다.
+  MOCK_METHOD(long, LastHttpCode, (), (const, override));
 };
 
 #endif  // MOCK_OTAM_SERVER_API_CLIENT_H_

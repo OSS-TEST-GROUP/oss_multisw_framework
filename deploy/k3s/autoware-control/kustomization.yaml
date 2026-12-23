@@ -1,0 +1,54 @@
+# ArgoCD Application 의 source.path 가 이 디렉토리를 가리킨다.
+# 배포 파이프라인은 아래 images[] 한 곳만 갱신한다(매니페스트 본문 수정 불필요).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: adsw
+# Namespace 는 선언하지 않는다 — cluster-scoped 리소스라 AppProject 의
+# clusterResourceWhitelist(기본 비어 있음=전면 금지)에 걸려 sync 가 실패한다
+# (실측 2026-10-15: "Namespace is not permitted in project partner").
+# 대신 Application 의 syncOptions=CreateNamespace=true 가 대상 namespace 를 만든다.
+resources:
+  - deployment.yaml
+# 실행 스크립트 — 내용이 바뀌면 해시 접미사가 바뀌어 Pod 가 다시 뜬다
+configMapGenerator:
+  - name: autoware-control-start
+    files:
+      - scripts/start.sh
+images:
+  # 이미지는 **digest 로 고정**한다 (2026-10-25). adsw-control 는 버전이 아니라 역할 이름이라 같은
+  # 태그로 새 이미지가 올라와도 git 이 그대로다 → ArgoCD sync 가 아무것도 하지 않고, IfNotPresent 라
+  # 보드도 옛 이미지를 계속 쓰며, git 이력으로 롤백할 수도 없다.
+  # digest 가 있으면 kustomize 는 newTag 대신 이름@digest 로 렌더링한다. newTag 는 사람이 읽는
+  # 출처 표시로 남긴다 — OTA 업데이트 = 아래 digest 를 바꿔 커밋하는 것.
+  # 갱신:  docker buildx imagetools inspect ghcr.io/oss-test-group/autoware-partition:adsw-control
+  - name: ghcr.io/oss-test-group/autoware-partition
+    newTag: adsw-control
+    digest: sha256:d50bd6d8493450f4399ca2869c43c375728a3ac150d6af4b2cddd3be1781b776
+
+components:
+  - ../_components/workload-guard
+# OSS_WORKLOAD_IMAGE = 위 images 가 digest 를 반영한 이미지. component 안에 두면 images 보다 먼저
+# 돌아 digest 가 빠진다(kustomize v5 실측) — 그래서 각 앱 kustomization 에 둔다.
+replacements:
+  - source:
+      kind: Deployment
+      fieldPath: spec.template.spec.containers.0.image
+    targets:
+      - select:
+          kind: Deployment
+        fieldPaths:
+          - spec.template.spec.containers.0.env.[name=OSS_WORKLOAD_IMAGE].value
+
+# guard ConfigMap 을 앱마다 따로 둔다 (2026-12-14). component 가 만드는 이름(oss-workload-guard-<해시>)을
+# 그대로 쓰면 같은 namespace 의 앱들(autoware 3 종)이 ConfigMap 하나를 공유한다. ArgoCD 는 리소스마다
+# 소유 앱을 하나만 기록하므로 한 앱을 sync 하면 나머지가 SharedResourceWarning/OutOfSync 가 되고,
+# OTA sync 가 prune 하면 다른 앱이 아직 쓰는 ConfigMap 을 지울 수 있다. 이름을 바꾸면 kustomize 가
+# Deployment 의 configMap 참조도 같이 고친다.
+patches:
+  - target:
+      kind: ConfigMap
+      name: oss-workload-guard
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: autoware-control-workload-guard

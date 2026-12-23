@@ -21,10 +21,18 @@ using ::testing::Combine;
 
 // Stub system() for testing
 static int system_stub_result = 0;
+static int system_call_count = 0;
 static std::string last_system_command = "";
+static std::vector<int> system_per_call_results;
 extern "C" int system(const char* cmd) {
     if (cmd != nullptr) {
         last_system_command = cmd;
+    }
+    system_call_count++;
+    if (!system_per_call_results.empty()) {
+        int rc = system_per_call_results.front();
+        system_per_call_results.erase(system_per_call_results.begin());
+        return rc;
     }
     return system_stub_result;
 }
@@ -34,9 +42,11 @@ protected:
     void SetUp() override {
         Mock_Logger = new MockLogger();
         ON_CALL(*Mock_Logger, Get()).WillByDefault(Return(Mock_Logger));
-           
+
         system_stub_result = 0;
+        system_call_count = 0;
         last_system_command = "";
+        system_per_call_results.clear();
     }
     
     void TearDown() override {
@@ -193,6 +203,23 @@ TEST_F(ROS2NodeControllerTest, StopNode_VeryLongStrings) {
     EXPECT_TRUE(controller.StopNode(long_string, long_string, long_string));
 }
 
+// ── RestartNode: StopNode 성공 · StartNode 실패 경로 ────────────────────
+// system_per_call_results 로 호출별 반환값을 제어한다.
+//   call 1: StopNode(kill)   → 0 (성공)
+//   call 2: StartNode(run)   → 1 (실패 → return false)
+// 이 경로는 `if (!StartNode(...))` 의 true 분기를 커버한다.
+TEST_F(ROS2NodeControllerTest, RestartNodeFailureOnStart_Real) {
+    system_per_call_results = {0, 1};
+    EXPECT_FALSE(controller.RestartNode(basecommand, package, nodename));
+    EXPECT_EQ(system_call_count, 2);
+}
+
+// ── GetState 명령 확인 ──────────────────────────────────────────────────
+TEST_F(ROS2NodeControllerTest, GetState_CommandContainsNodeName) {
+    system_stub_result = 0;
+    EXPECT_TRUE(controller.GetState(basecommand, package, nodename));
+    EXPECT_NE(last_system_command.find(nodename), std::string::npos);
+}
 
 
 int main(int argc, char** argv) {

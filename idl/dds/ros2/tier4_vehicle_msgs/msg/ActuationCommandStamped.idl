@@ -1,0 +1,16 @@
+#ifndef __tier4_vehicle_msgs__msg__ActuationCommandStamped__idl__
+#define __tier4_vehicle_msgs__msg__ActuationCommandStamped__idl__
+
+#include "std_msgs/msg/Header.idl"
+#include "tier4_vehicle_msgs/msg/ActuationCommand.idl"
+
+module tier4_vehicle_msgs {
+  module msg {
+    struct ActuationCommandStamped {
+      std_msgs::msg::Header header;
+      tier4_vehicle_msgs::msg::ActuationCommand actuation;
+    };
+  };
+};
+
+#endif

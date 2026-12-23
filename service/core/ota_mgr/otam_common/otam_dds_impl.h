@@ -71,8 +71,19 @@ public:
         // participants so this does not affect real inter-service traffic; it only
         // eliminates spurious self-delivery when Request/Response topics share a
         // participant (triggers false matches in OnSetServiceModeResponseReceived).
+        // get_default_participant_qos(), NOT a copy of PARTICIPANT_QOS_DEFAULT: Fast DDS applies
+        // the XML default profile (FASTDDS_DEFAULT_PROFILES_FILE, UDP-only) only when the
+        // constant is passed BY ADDRESS. A local copy drops it and turns builtin SHM on, which
+        // stalled this participant's sends next to the AP container (private /dev/shm) on 151,
+        // 2026-11-20.
+        // load_profiles() FIRST: get_default_participant_qos() does not read the XML file itself --
+        // only create_participant() and friends call load_profiles() (Fast DDS 3.2.2,
+        // DomainParticipantFactory.cpp:158/306/472). Without it this returns the built-in default
+        // (SHM on). Measured on 151, 2026-11-21: OtaManager/diagnostics/viss-server showed
+        // dds.shm.* threads until this call was added.
+        factory->load_profiles();
         eprosima::fastdds::dds::DomainParticipantQos participant_qos =
-            eprosima::fastdds::dds::PARTICIPANT_QOS_DEFAULT;
+            factory->get_default_participant_qos();
         participant_qos.properties().properties().emplace_back(
             "fastdds.ignore_local_endpoints", "true");
         // Disable XTypes TypeObject discovery so peers fall back to

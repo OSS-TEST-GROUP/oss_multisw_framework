@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>vECU 개발용 SiLS 환경 — 전체 그림</title>
+<title>vECU 개발용 SiLS 환경 — 전체 그림 (단일 vehicle_interface vECU)</title>
 <style>
   :root{
     --bg:#f1f4f5; --surface:#ffffff; --surface-2:#f7f9fa;
@@ -48,7 +48,7 @@
   .wrap{max-width:1040px;margin:0 auto;padding:clamp(28px,5vw,60px) clamp(16px,4vw,32px) 90px}
   .eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--state-ink);font-weight:600}
   h1{font-size:clamp(26px,4.5vw,40px);line-height:1.1;letter-spacing:-.02em;font-weight:800;margin:.5rem 0 0;text-wrap:balance}
-  .lede{color:var(--muted);font-size:clamp(15px,1.9vw,17px);max-width:70ch;margin:1rem 0 0}
+  .lede{color:var(--muted);font-size:clamp(15px,1.9vw,17px);max-width:74ch;margin:1rem 0 0}
   .card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:18px;box-shadow:var(--shadow);margin-top:1.4rem}
   svg{display:block;max-width:100%;height:auto}
   figcaption{font-size:12.5px;color:var(--faint);margin-top:.7rem;text-align:center;font-family:var(--mono)}
@@ -56,10 +56,12 @@
   .lg{display:inline-flex;align-items:center;gap:.4rem}
   .sw{width:20px;height:4px;border-radius:2px;flex:none}
   .sw.d{border-top:2px dashed var(--faint);height:0;background:none}
+  code{font-family:var(--mono);font-size:.9em;background:var(--surface-2);border:1px solid var(--line-soft);border-radius:5px;padding:.05em .35em}
   /* svg text */
   .zt{fill:var(--faint);font-family:var(--mono);font-size:11px;letter-spacing:.06em;font-weight:600}
   .t{fill:var(--ink);font-family:var(--mono);font-size:13px;font-weight:700}
   .ts{fill:var(--muted);font-family:var(--mono);font-size:10.5px}
+  .tt{fill:var(--faint);font-family:var(--mono);font-size:9.8px}
   .cs{fill:var(--state-ink);font-family:var(--mono);font-size:10px;font-weight:700}
   .cc{fill:var(--ctrl-ink);font-family:var(--mono);font-size:10px;font-weight:700}
   .ca{fill:var(--act-ink);font-family:var(--mono);font-size:10px;font-weight:700}
@@ -81,20 +83,20 @@
 <body>
 <div class="wrap">
   <header>
-    <div class="eyebrow">SiLS · vECU 개발 환경 · 전체 그림</div>
-    <h1>vECU 를 개발하기 위한 SiLS 환경</h1>
-    <p class="lede">개발자는 <b>MMF SDK(libsils_vecu)</b>로 vECU 하나를 만들고(왼쪽), 그것을 <b>MORAI/rosbag(세계) · Autoware(두뇌) · VISS 허브 · 다른 ECU</b>와 같은 DDS 버스에 올려 실행·검증한다(오른쪽). 컨테이너 기동은 <b>lifecycle_mgr+adsw_manager</b>, 판정은 <b>conformance gate</b>. 같은 이미지가 그대로 실보드로 간다(shift-left).</p>
+    <div class="eyebrow">SiLS · 단일 vECU 개발 환경 · 현행 전체 그림 (2026-11)</div>
+    <h1>Autoware <code>vehicle_interface</code> 단일 vECU SiLS 환경</h1>
+    <p class="lede">현행 SiLS 아키텍처는 외부 ROS 2 브리지 및 분산 서브 ECU 체제를 <b>단일 vECU(<code>vehicle_interface</code>)</b>로 통합했습니다. vECU 내부의 <b>AutowareFastDdsAdapter</b>가 FastDDS로 Autoware 제어·상태 토픽(<code>rt/*</code>)을 직접 송수신하고, <b>VehicleInterfaceCore</b>(ASIL B 안전·아비트레이션)와 <b>IPlantBackend</b> 추상화(<code>InProcess</code>·<code>MORAI</code>·<code>CARLA</code>·<code>Canonical</code>)를 통해 다양한 시뮬레이터와 폐루프로 연동됩니다.</p>
     <div class="legend">
-      <span class="lg"><span class="sw" style="background:var(--state)"></span>STATE/SENSOR</span>
-      <span class="lg"><span class="sw" style="background:var(--ctrl)"></span>CONTROL/SETPOINT</span>
-      <span class="lg"><span class="sw" style="background:var(--act)"></span>ACTUATION</span>
-      <span class="lg"><span class="sw d"></span>빌드 · 배포 · 기동 · trace</span>
-      <span class="lg"><span class="sw" style="background:var(--dev)"></span>★ 개발 대상 vECU</span>
+      <span class="lg"><span class="sw" style="background:var(--state)"></span>STATE / 백엔드 피드백</span>
+      <span class="lg"><span class="sw" style="background:var(--ctrl)"></span>AUTOWARE CONTROL / ENGAGE</span>
+      <span class="lg"><span class="sw" style="background:var(--act)"></span>ACTUATION (백엔드 제어 송신)</span>
+      <span class="lg"><span class="sw d"></span>빌드 · 독립 컨테이너 · 검증</span>
+      <span class="lg"><span class="sw" style="background:var(--dev)"></span>★ 단일 vECU (<code>vehicle_interface</code>)</span>
     </div>
   </header>
 
   <figure class="card">
-    <svg viewBox="0 0 1010 700" role="img" aria-label="vECU 개발용 SiLS 환경 전체 그림">
+    <svg viewBox="0 0 1010 710" role="img" aria-label="단일 vehicle_interface vECU SiLS 환경 전체 그림">
       <defs>
         <marker id="as" markerWidth="9" markerHeight="9" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="var(--state)"/></marker>
         <marker id="ac" markerWidth="9" markerHeight="9" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="var(--ctrl)"/></marker>
@@ -102,274 +104,282 @@
         <marker id="ag" markerWidth="9" markerHeight="9" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="var(--faint)"/></marker>
       </defs>
 
-      <!-- ===================== E · SDK 빌드 레인 (왼쪽) ===================== -->
-      <rect x="16" y="44" width="228" height="566" rx="12" class="zone"/>
-      <text x="32" y="66" class="zt">E · MMF SDK (libsils_vecu)</text>
-      <text x="32" y="82" class="ts">개발자가 vECU 를 만든다</text>
+      <!-- ===================== E · 단일 vECU 아키텍처 & SDK (왼쪽) ===================== -->
+      <rect x="16" y="44" width="234" height="580" rx="12" class="zone"/>
+      <text x="32" y="66" class="zt">E · 단일 vECU &amp; SDK (service/sils)</text>
+      <text x="32" y="82" class="ts">단일 바이너리: vehicle_interface</text>
 
-      <rect x="34" y="98" width="192" height="80" rx="10" class="box"/>
-      <text x="48" y="122" class="t">포트 (개발자 작성)</text>
-      <text x="48" y="140" class="ts">IBehavior · IPlant</text>
-      <text x="48" y="156" class="ts">IWireCodec</text>
-      <text x="48" y="172" class="ts">(IPlant = MORAI/FMU/code/replay)</text>
+      <rect x="34" y="96" width="198" height="72" rx="10" class="box"/>
+      <text x="48" y="118" class="t">AutowareFastDdsAdapter</text>
+      <text x="48" y="136" class="ts">7종 Sub: rt/control/command/*</text>
+      <text x="48" y="152" class="ts">7종 Pub: rt/vehicle/status/*</text>
 
-      <rect x="34" y="202" width="192" height="62" rx="10" class="box"/>
-      <text x="48" y="226" class="t">RunProbe (SDK 소유)</text>
-      <text x="48" y="244" class="ts">DDS · 틱루프 · trace · teardown</text>
+      <rect x="34" y="180" width="198" height="82" rx="10" class="box"/>
+      <text x="48" y="202" class="t">VehicleInterfaceCore</text>
+      <text x="48" y="220" class="ts">워치독(200ms) · 비상제동(-3.0)</text>
+      <text x="48" y="236" class="ts">조향 클램프(±0.6rad, 1.5/s)</text>
+      <text x="48" y="252" class="ts">기어 인터록(0.1m/s) · 아비트</text>
 
-      <rect x="34" y="288" width="192" height="62" rx="10" class="box"/>
-      <text x="48" y="312" class="t">컨테이너 이미지</text>
-      <text x="48" y="330" class="ts">ARM64 · 배포 단위</text>
+      <rect x="34" y="274" width="198" height="78" rx="10" class="box"/>
+      <text x="48" y="296" class="t">IPlantBackend (플러그인)</text>
+      <text x="48" y="314" class="ts">MoraiBackend · CarlaBackend</text>
+      <text x="48" y="330" class="ts">InProcessPlant · Canonical</text>
+      <text x="48" y="344" class="tt">SILS_BACKEND 로 런타임 선택</text>
 
-      <line x1="130" y1="178" x2="130" y2="201" class="ln-g" marker-end="url(#ag)"/>
-      <line x1="130" y1="264" x2="130" y2="287" class="ln-g" marker-end="url(#ag)"/>
-      <text x="150" y="378" class="cg">↓ 같은 이미지가 SiLS 와</text>
-      <text x="150" y="392" class="cg">   실보드로 (shift-left)</text>
+      <rect x="34" y="364" width="198" height="62" rx="10" class="box"/>
+      <text x="48" y="386" class="t">독립 컨테이너 이미지</text>
+      <text x="48" y="404" class="ts">oss-mmf-sils-vecu (단독)</text>
+      <text x="48" y="418" class="tt">x86_64 · aarch64 멀티아치</text>
 
-      <!-- 배포 arrow: 이미지 → ★vECU (하단 gap 경유) -->
-      <path d="M130 350 L130 476 L556 476 L556 452" class="ln-g" marker-end="url(#ag)"/>
-      <text x="250" y="470" class="cg">adsw 가 이미지로 컨테이너 기동 (배포)</text>
+      <line x1="133" y1="168" x2="133" y2="179" class="ln-g" marker-end="url(#ag)"/>
+      <line x1="133" y1="262" x2="133" y2="273" class="ln-g" marker-end="url(#ag)"/>
+      <line x1="133" y1="352" x2="133" y2="363" class="ln-g" marker-end="url(#ag)"/>
+
+      <!-- 배포 arrow: 이미지 → ★vECU -->
+      <path d="M133 426 L133 476 L604 476 L604 422" class="ln-g" marker-end="url(#ag)"/>
+      <text x="242" y="470" class="cg">runtime-mmf-sils-vecu 독립 실행 (MMF core 와 분리)</text>
 
       <!-- ===================== A · 세계 (상단) ===================== -->
-      <rect x="260" y="44" width="734" height="116" rx="12" class="zone"/>
-      <text x="276" y="66" class="zt">A · 세계 (Plant / Sensor 원천) — 택1 · 같은 DDS 토픽</text>
-      <rect x="278" y="80" width="344" height="66" rx="10" class="b-state"/>
-      <text x="296" y="106" class="t">MORAI (live · 폐루프)</text>
-      <text x="296" y="126" class="ts">동역학·환경·센서 · ACTUATION 반응 → 새 STATE ↺</text>
-      <rect x="638" y="80" width="338" height="66" rx="10" class="box"/>
-      <text x="656" y="106" class="t">rosbag (replay · 개루프)</text>
-      <text x="656" y="126" class="ts">녹화 STATE 재생 · 제어 무시</text>
+      <rect x="266" y="44" width="728" height="122" rx="12" class="zone"/>
+      <text x="282" y="66" class="zt">A · 세계 (Plant / Simulator 백엔드 — SILS_BACKEND 로 런타임 선택)</text>
+      <rect x="282" y="80" width="224" height="72" rx="10" class="b-state"/>
+      <text x="296" y="104" class="t">MORAI Sim (morai)</text>
+      <text x="296" y="122" class="ts">rt/ctrl_cmd · rt/lamps</text>
+      <text x="296" y="138" class="ts">↔ rt/Ego_topic (deg→rad)</text>
+
+      <rect x="518" y="80" width="224" height="72" rx="10" class="b-state"/>
+      <text x="532" y="104" class="t">CARLA Sim (carla)</text>
+      <text x="532" y="122" class="ts">rt/carla/&lt;role&gt;/control</text>
+      <text x="532" y="138" class="ts">↔ vehicle_status (부호반전)</text>
+
+      <rect x="754" y="80" width="224" height="72" rx="10" class="box"/>
+      <text x="768" y="104" class="t">InProcess / Canonical</text>
+      <text x="768" y="122" class="ts">inprocess: 내장 2DOF 모델</text>
+      <text x="768" y="138" class="ts">canonical: sils/ego/* 호환</text>
 
       <!-- STATE → bus -->
-      <line x1="450" y1="146" x2="450" y2="197" class="ln-s" marker-end="url(#as)"/>
-      <text x="456" y="176" class="cs">STATE ▼</text>
+      <line x1="394" y1="152" x2="394" y2="197" class="ln-s" marker-end="url(#as)"/>
+      <line x1="630" y1="152" x2="630" y2="197" class="ln-s" marker-end="url(#as)"/>
+      <text x="402" y="182" class="cs">EgoVehicleStatus / CARLA Status ▼</text>
 
-      <!-- ===================== B · DDS/VSS 버스 ===================== -->
-      <rect x="260" y="198" width="734" height="46" rx="10" class="bus"/>
-      <text x="276" y="226" class="t" style="fill:var(--faint)">B · DDS 공유 버스 · vehicle_info_mgr (VISS / VSS 신호 허브)</text>
+      <!-- ===================== B · FastDDS 공유 버스 ===================== -->
+      <rect x="266" y="198" width="728" height="48" rx="10" class="bus"/>
+      <text x="282" y="219" class="t" style="fill:var(--faint)">B · FastDDS 공유 버스 (외부 ROS 2 브리지 · ControlTarget.idl 제거)</text>
+      <text x="282" y="236" class="ts">Autoware 네이티브 토픽(rt/*) · MORAI(rt/ctrl_cmd, rt/Ego_topic) · CARLA(rt/carla/*) · type_propagation=disabled</text>
 
-      <!-- ===================== C · 실행 (소비자 & 제어) ===================== -->
-      <rect x="260" y="266" width="734" height="196" rx="12" class="zone"/>
-      <text x="276" y="288" class="zt">C · 실행 — 소비자 &amp; 제어 (컨테이너, 같은 도메인)</text>
+      <!-- ===================== C · 실행 (Autoware & 단일 vECU) ===================== -->
+      <rect x="266" y="266" width="728" height="196" rx="12" class="zone"/>
+      <text x="282" y="288" class="zt">C · 실행 — Autoware ↔ 단일 vECU 직접 폐루프 (컨테이너, 같은 DDS 도메인)</text>
 
-      <rect x="278" y="300" width="196" height="108" rx="10" class="b-ctrl"/>
-      <text x="294" y="326" class="t">Autoware</text>
-      <text x="294" y="344" class="ts">인지·판단·제어 (두뇌)</text>
-      <text x="294" y="364" class="cs">STATE(subset) 구독</text>
-      <text x="294" y="380" class="cc">→ CONTROL 생산</text>
+      <rect x="282" y="302" width="214" height="118" rx="10" class="b-ctrl"/>
+      <text x="296" y="326" class="t">Autoware Universe</text>
+      <text x="296" y="344" class="ts">인지 · 판단 · 제어 (두뇌)</text>
+      <text x="296" y="366" class="cs">◀ rt/vehicle/status/* (7종)</text>
+      <text x="296" y="384" class="cc">▶ rt/control/command/*</text>
+      <text x="296" y="400" class="tt">+ rt/autoware/engage 직접 통신</text>
 
-      <rect x="494" y="300" width="224" height="108" rx="10" class="b-dev"/>
-      <text x="510" y="326" class="t" style="fill:var(--dev-ink)">★ 개발 대상 vECU</text>
-      <text x="510" y="344" class="ts">예: Vehicle Interface / brake ECU</text>
-      <text x="510" y="362" class="ts">SDK 로 빌드 · adsw 가 기동</text>
-      <text x="510" y="380" class="cc">CONTROL·STATE 구독</text>
-      <text x="510" y="396" class="ca">→ ACTUATION / setpoint</text>
+      <rect x="524" y="302" width="254" height="118" rx="10" class="b-dev"/>
+      <text x="538" y="326" class="t" style="fill:var(--dev-ink)">★ vehicle_interface (단일 vECU)</text>
+      <text x="538" y="344" class="ts">브리지/서브ECU 통합 단일 프로세스</text>
+      <text x="538" y="366" class="cc">AutowareFastDdsAdapter (직접 Sub/Pub)</text>
+      <text x="538" y="384" class="ts">VehicleInterfaceCore (ASIL B 안전)</text>
+      <text x="538" y="402" class="ca">IPlantBackend → 시뮬레이터 제어 ▲</text>
 
-      <rect x="738" y="300" width="238" height="108" rx="10" class="b-act"/>
-      <text x="754" y="326" class="t">기타 vECU / 실 ECU</text>
-      <text x="754" y="344" class="ts">steer · powertrain …</text>
-      <text x="754" y="364" class="cs">각자 관심 STATE 만</text>
-      <text x="754" y="380" class="ts">선택 구독 (전부 X)</text>
+      <rect x="802" y="302" width="176" height="118" rx="10" class="b-act"/>
+      <text x="816" y="326" class="t">MMF Core / Ext</text>
+      <text x="816" y="344" class="ts">lifecycle · VISS · OTA</text>
+      <text x="816" y="366" class="ts">adsw_manager · dds_bridge</text>
+      <text x="816" y="388" class="tt">vECU 바이너리 완전 분리</text>
+      <text x="816" y="404" class="tt">(별도 컨테이너로 공존)</text>
 
-      <!-- bus → 소비자 (STATE, 선택) -->
-      <line x1="360" y1="244" x2="360" y2="299" class="ln-s" marker-end="url(#as)"/>
-      <line x1="660" y1="244" x2="660" y2="299" class="ln-s" marker-end="url(#as)"/>
-      <line x1="856" y1="244" x2="856" y2="299" class="ln-s" marker-end="url(#as)"/>
+      <!-- Autoware ↔ vECU (FastDDS Direct) -->
+      <line x1="496" y1="344" x2="522" y2="344" class="ln-c" marker-end="url(#ac)"/>
+      <line x1="522" y1="382" x2="496" y2="382" class="ln-s" marker-end="url(#as)"/>
 
-      <!-- Autoware → vECU (CONTROL) -->
-      <line x1="474" y1="352" x2="493" y2="352" class="ln-c" marker-end="url(#ac)"/>
+      <!-- bus → vECU (STATE) -->
+      <line x1="600" y1="246" x2="600" y2="301" class="ln-s" marker-end="url(#as)"/>
+      <!-- vECU → bus (ACTUATION) -->
+      <line x1="704" y1="301" x2="704" y2="247" class="ln-a" marker-end="url(#aa)"/>
+      <text x="712" y="282" class="ca">CtrlCmd / CARLA Control ▲</text>
 
-      <!-- vECU → ACTUATION → bus (→ 세계, 폐루프) -->
-      <line x1="560" y1="299" x2="560" y2="245" class="ln-a" marker-end="url(#aa)"/>
-      <text x="566" y="285" class="ca">ACTUATION ▲ → MORAI ↺</text>
+      <!-- ===================== D · 빌드 · 패키징 ===================== -->
+      <rect x="266" y="488" width="356" height="136" rx="12" class="zone"/>
+      <text x="282" y="510" class="zt">D · 빌드 &amp; 단독 컨테이너 패키징</text>
+      <rect x="282" y="524" width="158" height="84" rx="10" class="box"/>
+      <text x="294" y="546" class="t">build.sh --build-sils</text>
+      <text x="294" y="564" class="ts">vehicle_interface 단독 생성</text>
+      <text x="294" y="580" class="ts">LEGACY_TOOLS=OFF</text>
+      <text x="294" y="596" class="ts">LEGACY_EXAMPLES=OFF</text>
 
-      <!-- ===================== D · 오케스트레이션 ===================== -->
-      <rect x="260" y="486" width="360" height="124" rx="12" class="zone"/>
-      <text x="276" y="508" class="zt">D · MMF 오케스트레이션 (경로 B · ROS2 없음)</text>
-      <rect x="278" y="522" width="156" height="72" rx="10" class="box"/>
-      <text x="292" y="548" class="t">lifecycle_mgr</text>
-      <text x="292" y="566" class="ts">정책 (PolicyAlways)</text>
-      <text x="292" y="582" class="ts">등록·상태 관리</text>
-      <rect x="450" y="522" width="152" height="72" rx="10" class="box"/>
-      <text x="464" y="548" class="t">adsw_manager</text>
-      <text x="464" y="566" class="ts">general 변형</text>
-      <text x="464" y="582" class="ts">docker run/stop</text>
-      <line x1="434" y1="558" x2="449" y2="558" class="ln-g" marker-end="url(#ag)"/>
-      <!-- docker run 위로 -->
-      <line x1="526" y1="522" x2="526" y2="463" class="ln-g" marker-end="url(#ag)"/>
-      <text x="360" y="480" class="cg">docker run (컨테이너 기동)</text>
+      <rect x="452" y="524" width="154" height="84" rx="10" class="box"/>
+      <text x="464" y="546" class="t">build_local.sh</text>
+      <text x="464" y="564" class="ts">--sils-vecu-only</text>
+      <text x="464" y="580" class="ts">oss-mmf-sils-vecu:local</text>
+      <text x="464" y="596" class="tt">INCLUDE_SILS_VECU=1(multi)</text>
 
-      <!-- ===================== F · 검증 ===================== -->
-      <rect x="636" y="486" width="358" height="124" rx="12" class="zone"/>
-      <text x="652" y="508" class="zt">F · 검증</text>
-      <rect x="654" y="522" width="150" height="72" rx="10" class="box"/>
-      <text x="668" y="548" class="t">JSONL trace</text>
-      <text x="668" y="566" class="ts">schema v1 계약</text>
-      <text x="668" y="582" class="ts">결정적 이벤트</text>
-      <rect x="820" y="522" width="156" height="72" rx="10" class="box"/>
-      <text x="834" y="548" class="t">conformance gate</text>
-      <text x="834" y="566" class="ts">schema→fidelity</text>
-      <text x="834" y="582" class="ts">→ PASS / FAIL</text>
-      <line x1="804" y1="558" x2="819" y2="558" class="ln-g" marker-end="url(#ag)"/>
-      <!-- vECU → trace -->
-      <line x1="700" y1="408" x2="700" y2="521" class="ln-g" marker-end="url(#ag)"/>
-      <text x="706" y="475" class="cg">trace 기록</text>
+      <!-- ===================== F · 단위 · 통합 검증 ===================== -->
+      <rect x="638" y="488" width="356" height="136" rx="12" class="zone"/>
+      <text x="654" y="510" class="zt">F · 단위 &amp; FastDDS 폐루프 통합 검증 (112 PASS)</text>
+      <rect x="654" y="524" width="158" height="84" rx="10" class="box"/>
+      <text x="666" y="548" class="t">Unit Tests (71)</text>
+      <text x="666" y="572" class="ts">test_vehicle_core (38)</text>
+      <text x="666" y="592" class="ts">test_plant_mapping (33)</text>
+
+      <rect x="824" y="524" width="154" height="84" rx="10" class="b-state"/>
+      <text x="836" y="548" class="t">Integration (41)</text>
+      <text x="836" y="568" class="ts">test_fastdds_integration</text>
+      <text x="836" y="584" class="ts">InProcess · MORAI · CARLA</text>
+      <text x="836" y="600" class="cs">run_tests.sh 100% PASS</text>
+
+      <!-- vECU → 검증 -->
+      <line x1="726" y1="420" x2="726" y2="523" class="ln-g" marker-end="url(#ag)"/>
+      <text x="734" y="476" class="cg">단위·폐루프 검증</text>
     </svg>
-    <figcaption>왼쪽 = 만든다(SDK→이미지). 오른쪽 = 올려서 돌린다(세계↔버스↔소비자). 아래 = 기동(adsw)·검증(gate). ★ 가 개발 대상 vECU.</figcaption>
+    <figcaption>왼쪽 = 단일 vECU 구성 &amp; 독립 이미지. 중앙 = 브리지 없는 FastDDS 직접 폐루프(Autoware ↔ vehicle_interface ↔ MORAI/CARLA/InProcess). 하단 = 단일 바이너리 빌드 &amp; 112항목 검증.</figcaption>
   </figure>
 
-  <h2 style="font-size:19px;font-weight:750;margin:44px 0 .6rem;border-bottom:1px solid var(--line);padding-bottom:.6rem">경계 &amp; 구현 상태 — "어디까지 SiLS"</h2>
-  <p class="lede" style="margin-top:0">SiLS는 <b>링 1만 소유</b>한다. 링 2는 계약(DDS/VSS·trace)으로 붙는 외부, 링 3은 범위 밖. 아래는 각 요소가 <b>이미 구현됨(teal)</b>인지 <b>설계만(amber)</b>인지 표시 — MORAI 빼고 대부분 이미 구현돼 있다.</p>
+  <h2 style="font-size:19px;font-weight:750;margin:44px 0 .6rem;border-bottom:1px solid var(--line);padding-bottom:.6rem">경계 &amp; 현행 구현 상태 — "어디까지 SiLS"</h2>
+  <p class="lede" style="margin-top:0">SiLS는 <b>링 1만 소유</b>합니다. 과거 설계 검토 단계였던 <b>MORAI 백엔드</b>, 신규 추가된 <b>CARLA 백엔드</b>, 외부 브리지를 대체한 <b>Autoware FastDDS 직접 어댑터</b>가 모두 단일 <code>vehicle_interface</code> 내부에 <b>구현 완료(teal)</b>되었습니다.</p>
   <div class="legend" style="margin:.6rem 0 0">
-    <span class="lg"><span class="sw" style="background:var(--state)"></span>구현됨</span>
-    <span class="lg"><span class="sw" style="background:var(--ctrl)"></span>설계만 (MORAI)</span>
-    <span class="lg"><span class="sw" style="background:var(--faint)"></span>범위 밖 (외부/HW)</span>
-    <span class="lg"><span class="sw" style="background:var(--dev)"></span>★ 개발 대상</span>
+    <span class="lg"><span class="sw" style="background:var(--state)"></span>구현 완료 (현행)</span>
+    <span class="lg"><span class="sw" style="background:var(--act)"></span>외부 연동 / 컨테이너 인프라</span>
+    <span class="lg"><span class="sw" style="background:var(--faint)"></span>범위 밖 (외부 시뮬/실차)</span>
+    <span class="lg"><span class="sw" style="background:var(--dev)"></span>★ 핵심 단일 vECU</span>
   </div>
   <figure class="card">
-    <svg viewBox="0 0 1000 406" role="img" aria-label="SiLS 중첩 경계 및 구현 상태">
+    <svg viewBox="0 0 1000 416" role="img" aria-label="SiLS 중첩 경계 및 구현 상태">
       <!-- ===== 링 3 (전체 / 범위 밖) — 최외곽 ===== -->
-      <rect x="8" y="8" width="984" height="388" rx="14" fill="none" stroke="var(--faint)" stroke-width="1.3" stroke-dasharray="2 3"/>
-      <text x="24" y="30" class="zt">전체 환경 · 범위 밖 (남이 운영 · HW)</text>
-      <rect x="20"  y="40" width="228" height="30" rx="7" fill="var(--surface-2)" stroke="var(--faint)" stroke-width="1.2" stroke-dasharray="2 3"/><text x="32" y="60" class="ts">실 Autoware 내부 알고리즘</text>
-      <rect x="256" y="40" width="170" height="30" rx="7" fill="var(--surface-2)" stroke="var(--faint)" stroke-width="1.2" stroke-dasharray="2 3"/><text x="268" y="60" class="ts">실 AGL 앱</text>
-      <rect x="434" y="40" width="228" height="30" rx="7" fill="var(--surface-2)" stroke="var(--faint)" stroke-width="1.2" stroke-dasharray="2 3"/><text x="446" y="60" class="ts">실차 (HW) · HIL 보드</text>
-      <rect x="670" y="40" width="238" height="30" rx="7" fill="var(--surface-2)" stroke="var(--faint)" stroke-width="1.2" stroke-dasharray="2 3"/><text x="682" y="60" class="ts">MORAI 런타임 · 라이선스</text>
+      <rect x="8" y="8" width="984" height="398" rx="14" fill="none" stroke="var(--faint)" stroke-width="1.3" stroke-dasharray="2 3"/>
+      <text x="24" y="30" class="zt">전체 환경 · 범위 밖 (외부 시뮬레이터 / 실차 HW)</text>
+      <rect x="20"  y="40" width="228" height="30" rx="7" fill="var(--surface-2)" stroke="var(--faint)" stroke-width="1.2" stroke-dasharray="2 3"/><text x="32" y="60" class="ts">Autoware 인지·판단·제어 파티션</text>
+      <rect x="256" y="40" width="210" height="30" rx="7" fill="var(--surface-2)" stroke="var(--faint)" stroke-width="1.2" stroke-dasharray="2 3"/><text x="268" y="60" class="ts">MORAI Sim 런타임</text>
+      <rect x="474" y="40" width="220" height="30" rx="7" fill="var(--surface-2)" stroke="var(--faint)" stroke-width="1.2" stroke-dasharray="2 3"/><text x="486" y="60" class="ts">CARLA Sim + ros_bridge</text>
+      <rect x="702" y="40" width="268" height="30" rx="7" fill="var(--surface-2)" stroke="var(--faint)" stroke-width="1.2" stroke-dasharray="2 3"/><text x="714" y="60" class="ts">실차 (HW CAN) · HIL 타깃</text>
 
       <!-- ===== 링 2 (연동) — 중간 ===== -->
-      <rect x="30" y="82" width="940" height="300" rx="12" fill="none" stroke="var(--state)" stroke-width="1.4" stroke-dasharray="5 4" opacity="0.55"/>
-      <text x="46" y="102" class="zt">연동 (계약으로 붙음 · SiLS 소유 아님) — MORAI 빼고 구현됨</text>
-      <rect x="44"  y="112" width="176" height="30" rx="7" class="b-state"/><text x="56" y="132" class="ts" style="fill:var(--ink)">vehicle_info_mgr (VISS)</text>
-      <rect x="228" y="112" width="176" height="30" rx="7" class="b-state"/><text x="240" y="132" class="ts" style="fill:var(--ink)">lifecycle_mgr</text>
-      <rect x="412" y="112" width="176" height="30" rx="7" class="b-state"/><text x="424" y="132" class="ts" style="fill:var(--ink)">adsw: ros2</text>
-      <rect x="596" y="112" width="176" height="30" rx="7" class="b-state"/><text x="608" y="132" class="ts" style="fill:var(--ink)">adsw: agl</text>
-      <rect x="780" y="112" width="176" height="30" rx="7" class="b-state"/><text x="792" y="132" class="ts" style="fill:var(--ink)">adsw: general</text>
-      <rect x="44"  y="148" width="176" height="30" rx="7" class="b-state"/><text x="56" y="168" class="ts" style="fill:var(--ink)">Autoware (ros2 기동)</text>
-      <rect x="228" y="148" width="176" height="30" rx="7" class="b-state"/><text x="240" y="168" class="ts" style="fill:var(--ink)">rosbag (replay 원천)</text>
-      <rect x="412" y="148" width="176" height="30" rx="7" fill="var(--ctrl-soft)" stroke="var(--ctrl)" stroke-width="1.5" stroke-dasharray="4 3"/><text x="424" y="168" class="ts" style="fill:var(--ctrl-ink)">MORAI (설계만 ◻)</text>
-      <rect x="596" y="148" width="360" height="30" rx="7" fill="var(--surface-2)" stroke="var(--faint)" stroke-width="1.2"/><text x="608" y="168" class="ts">compose 하네스 · docker/compose/*</text>
+      <rect x="30" y="82" width="940" height="308" rx="12" fill="none" stroke="var(--state)" stroke-width="1.4" stroke-dasharray="5 4" opacity="0.65"/>
+      <text x="46" y="102" class="zt">연동 계층 (계약 및 오케스트레이션 — MMF · FastDDS ROS 2 토픽)</text>
+      <rect x="44"  y="112" width="214" height="30" rx="7" class="b-act"/><text x="56" y="132" class="ts" style="fill:var(--ink)">Autoware ROS 2 IDL (rt/*)</text>
+      <rect x="266" y="112" width="214" height="30" rx="7" class="b-state"/><text x="278" y="132" class="ts" style="fill:var(--ink)">MORAI msgs IDL (구현 완료 ✅)</text>
+      <rect x="488" y="112" width="214" height="30" rx="7" class="b-state"/><text x="500" y="132" class="ts" style="fill:var(--ink)">CARLA msgs IDL (구현 완료 ✅)</text>
+      <rect x="710" y="112" width="244" height="30" rx="7" class="b-act"/><text x="722" y="132" class="ts" style="fill:var(--ink)">MMF Core (lifecycle · VISS)</text>
+      <rect x="44"  y="148" width="214" height="30" rx="7" class="b-act"/><text x="56" y="168" class="ts" style="fill:var(--ink)">adsw_manager (ros2 / agl)</text>
+      <rect x="266" y="148" width="214" height="30" rx="7" class="b-act"/><text x="278" y="168" class="ts" style="fill:var(--ink)">SS_v2 어댑터 (ss2_ego/control)</text>
+      <rect x="488" y="148" width="466" height="30" rx="7" class="b-state"/><text x="500" y="168" class="ts" style="fill:var(--ink)">Docker 패키징 (Dockerfile.rel · runtime-mmf-sils-vecu 단독 분리)</text>
 
       <!-- ===== 링 1 (SiLS 소유) — 최내곽 ===== -->
-      <rect x="54" y="196" width="892" height="176" rx="10" fill="var(--state-soft)" stroke="var(--state)" stroke-width="2" opacity="0.9"/>
-      <text x="70" y="218" class="zt" style="fill:var(--state-ink)">SiLS 소유 = 이게 SiLS (전부 구현됨)</text>
-      <rect x="68"  y="228" width="168" height="30" rx="7" class="b-dev"/><text x="80" y="248" class="ts" style="fill:var(--ink)">★ 개발 대상 vECU</text>
-      <rect x="244" y="228" width="168" height="30" rx="7" class="box"/><text x="256" y="248" class="ts" style="fill:var(--ink)">MMF SDK</text>
-      <rect x="420" y="228" width="168" height="30" rx="7" class="box"/><text x="432" y="248" class="ts" style="fill:var(--ink)">clock_master</text>
-      <rect x="596" y="228" width="168" height="30" rx="7" class="box"/><text x="608" y="248" class="ts" style="fill:var(--ink)">input_source</text>
-      <rect x="772" y="228" width="168" height="30" rx="7" class="box"/><text x="784" y="248" class="ts" style="fill:var(--ink)">replay</text>
-      <rect x="68"  y="266" width="168" height="30" rx="7" class="box"/><text x="80" y="286" class="ts" style="fill:var(--ink)">trace + schema v1</text>
-      <rect x="244" y="266" width="168" height="30" rx="7" class="box"/><text x="256" y="286" class="ts" style="fill:var(--ink)">conformance gate</text>
-      <rect x="420" y="266" width="168" height="30" rx="7" class="box"/><text x="432" y="286" class="ts" style="fill:var(--ink)">verifier</text>
-      <rect x="596" y="266" width="168" height="30" rx="7" class="box"/><text x="608" y="286" class="ts" style="fill:var(--ink)">responder</text>
-      <text x="70" y="322" class="ts" style="fill:var(--state-ink)">← SDK + vECU + 결정적 하네스 + 계약. 개발환경은 여기만 만들고,</text>
-      <text x="70" y="340" class="ts" style="fill:var(--state-ink)">   바깥 링은 필요할 때 프로파일(S1~S4)로 물린다.</text>
+      <rect x="54" y="196" width="892" height="182" rx="10" fill="var(--state-soft)" stroke="var(--state)" stroke-width="2" opacity="0.95"/>
+      <text x="70" y="218" class="zt" style="fill:var(--state-ink)">SiLS 소유 = 단일 vECU + 백엔드 추상화 + 안전 코어 + 검증 스위트 (모두 구현 완료)</text>
+      <rect x="68"  y="228" width="200" height="30" rx="7" class="b-dev"/><text x="80" y="248" class="ts" style="fill:var(--ink)">★ vehicle_interface (단일 vECU)</text>
+      <rect x="278" y="228" width="210" height="30" rx="7" class="box"/><text x="290" y="248" class="ts" style="fill:var(--ink)">AutowareFastDdsAdapter</text>
+      <rect x="498" y="228" width="210" height="30" rx="7" class="box"/><text x="510" y="248" class="ts" style="fill:var(--ink)">VehicleInterfaceCore (ASIL B)</text>
+      <rect x="718" y="228" width="212" height="30" rx="7" class="box"/><text x="730" y="248" class="ts" style="fill:var(--ink)">ApplySilsParticipantQos</text>
+
+      <rect x="68"  y="266" width="200" height="30" rx="7" class="box"/><text x="80" y="286" class="ts" style="fill:var(--ink)">MoraiBackend (deg/rad/km/h)</text>
+      <rect x="278" y="266" width="210" height="30" rx="7" class="box"/><text x="290" y="286" class="ts" style="fill:var(--ink)">CarlaBackend (부호반전/RPY)</text>
+      <rect x="498" y="266" width="210" height="30" rx="7" class="box"/><text x="510" y="286" class="ts" style="fill:var(--ink)">InProcessPlantBackend (2DOF)</text>
+      <rect x="718" y="266" width="212" height="30" rx="7" class="box"/><text x="730" y="286" class="ts" style="fill:var(--ink)">run_tests.sh (112 PASS)</text>
+
+      <text x="70" y="324" class="ts" style="fill:var(--state-ink)">• 과거 외부 브리지(aw_control_target_bridge · aw_vehicle_status_bridge · aw_ego_state_bridge) 및 ControlTarget.idl 제거 완료.</text>
+      <text x="70" y="344" class="ts" style="fill:var(--state-ink)">• 과거 분산 예제 ECU(brake_ecu 등) 및 PoC 프로브 7종은 SILS_BUILD_LEGACY_TOOLS=OFF / LEGACY_EXAMPLES=OFF 로 기본 격리.</text>
+      <text x="70" y="362" class="ts" style="fill:var(--state-ink)">• 기본 빌드(`./build.sh --build-sils`) 시 `core/bin/vehicle_interface` 바이너리 1개만 생성·설치.</text>
     </svg>
-    <figcaption>MORAI(설계만) 외에는 링 1·2 대부분 이미 구현. "MMF가 ros2+agl 구동" = ros2·agl·general adsw 를 함께 배포하는 조합(신규 코드 아님).</figcaption>
+    <figcaption>MORAI·CARLA·InProcess·Autoware FastDDS 직접 통신이 모두 구현 완료. 과거 분산 브리지·다중 서브 ECU 구조에서 단일 vECU 아키텍처로 통합됨.</figcaption>
   </figure>
 
-  <h2 style="font-size:19px;font-weight:750;margin:44px 0 .6rem;border-bottom:1px solid var(--line);padding-bottom:.6rem">컨테이너 컴포넌트 구성 (배포 관점)</h2>
-  <p class="lede" style="margin-top:0">각 요소는 <b>컨테이너 하나</b>다. SDK로 빌드한 <b>vECU 는 멀티 인스턴스</b>(각자 컨테이너), MMF 오케스트레이션·VISS 허브도 컨테이너. 바깥에 <b>MORAI/rosbag · Autoware · AGL 연동 컨테이너</b>. 전부 <b>아래 DDS pipeline</b>에 물린다(같은 도메인).</p>
+  <h2 style="font-size:19px;font-weight:750;margin:44px 0 .6rem;border-bottom:1px solid var(--line);padding-bottom:.6rem">컨테이너 컴포넌트 구성 (배포 분리 관점)</h2>
+  <p class="lede" style="margin-top:0"><b>vECU 컨테이너(<code>oss-mmf-sils-vecu</code>)</b>는 MMF 코어/확장 컨테이너와 완전히 분리되어 <b>단일 <code>vehicle_interface</code> 바이너리만</b> 탑재·실행합니다. 모든 컴포넌트는 FastDDS 도메인에서 직접 통신합니다.</p>
   <figure class="card">
-    <svg viewBox="0 0 980 486" role="img" aria-label="SiLS 3계층 컴포넌트 · Autoware 파티션">
+    <svg viewBox="0 0 980 486" role="img" aria-label="SiLS 단일 vECU 및 MMF 컨테이너 배포 구성">
       <defs>
         <marker id="ks" markerWidth="9" markerHeight="9" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="var(--state)"/></marker>
         <marker id="kc" markerWidth="9" markerHeight="9" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="var(--ctrl)"/></marker>
         <marker id="kg" markerWidth="9" markerHeight="9" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="var(--faint)"/></marker>
       </defs>
 
-      <!-- ===== 계층 1: core (중립 제어평면) ===== -->
-      <rect x="20" y="30" width="940" height="58" rx="12" class="box"/>
-      <text x="34" y="48" class="zt">① core · 중립 제어평면 (모든 스택 공유)</text>
-      <rect x="320" y="52" width="150" height="30" rx="8" class="box"/><text x="332" y="72" class="ts" style="fill:var(--ink)">lifecycle_mgr</text>
-      <rect x="490" y="52" width="180" height="30" rx="8" class="b-state"/><text x="502" y="72" class="ts" style="fill:var(--ink)">VISS · vehicle_info_mgr</text>
+      <!-- ===== 계층 1: MMF Core (vECU 미포함) ===== -->
+      <rect x="20" y="26" width="940" height="66" rx="12" class="box"/>
+      <text x="34" y="46" class="zt">① MMF Core 컨테이너 · oss-mmf-core (runtime-mmf-core — vECU 바이너리 제외)</text>
+      <rect x="34"  y="54" width="160" height="28" rx="7" class="box"/><text x="48" y="72" class="ts" style="fill:var(--ink)">lifecycle_mgr</text>
+      <rect x="206" y="54" width="190" height="28" rx="7" class="b-state"/><text x="218" y="72" class="ts" style="fill:var(--ink)">vehicle_info_mgr (VISS)</text>
+      <rect x="408" y="54" width="150" height="28" rx="7" class="box"/><text x="422" y="72" class="ts" style="fill:var(--ink)">diagnostics</text>
+      <rect x="570" y="54" width="150" height="28" rx="7" class="box"/><text x="584" y="72" class="ts" style="fill:var(--ink)">OtaManager</text>
+      <rect x="732" y="54" width="210" height="28" rx="7" class="box"/><text x="744" y="72" class="ts" style="fill:var(--ink)">security_mgr · viss-server</text>
 
-      <!-- core → adsw 제어 rail -->
-      <path d="M395 88 L395 104 M172 104 L723 104 M172 104 L172 149 M488 104 L488 149 M723 104 L723 149" class="ln-g"/>
-      <text x="250" y="100" class="cg">제어 (StartServiceRequest · DDS)</text>
+      <!-- core → ext 제어 rail -->
+      <path d="M490 92 L490 106 M490 106 L723 106 M490 106 L490 149 M723 106 L723 149" class="ln-g"/>
+      <text x="510" y="102" class="cg">MMF 서비스 제어 (DDS · StartServiceRequest)</text>
 
-      <!-- ===== 계층 2+3: 스택 프레임 (adsw 형제 + 워크로드) ===== -->
-      <rect x="22"  y="122" width="300" height="250" rx="12" class="zone"/>
-      <text x="34" y="140" class="zt" style="fill:var(--state-ink)">general 스택 (SiLS 배포)</text>
-      <rect x="330" y="122" width="316" height="250" rx="12" class="zone"/>
-      <text x="342" y="140" class="zt" style="fill:var(--ctrl-ink)">ros2 스택 · Autoware 파티션 (ROS_DOMAIN 42 ↔ VISS 브리지)</text>
-      <rect x="654" y="122" width="138" height="250" rx="12" class="zone"/>
-      <text x="666" y="140" class="zt">agl 스택</text>
-      <rect x="800" y="122" width="158" height="250" rx="12" fill="none" stroke="var(--faint)" stroke-width="1.3" stroke-dasharray="2 3"/>
-      <text x="812" y="140" class="zt">외부 (plant/센서)</text>
+      <!-- ===== 계층 2+3: 독립 컨테이너 스택 ===== -->
+      <!-- 1. 단독 vECU 스택 -->
+      <rect x="20"  y="122" width="290" height="252" rx="12" class="zone"/>
+      <text x="32" y="140" class="zt" style="fill:var(--dev-ink)">SiLS 단독 vECU 컨테이너 (독립 실행)</text>
+      <rect x="34" y="152" width="262" height="54" rx="9" class="b-dev"/>
+      <text x="46" y="174" class="t" style="fill:var(--dev-ink)">oss-mmf-sils-vecu</text>
+      <text x="46" y="192" class="ts">sils_vecu_entrypoint.sh → PID 1 exec</text>
+      <rect x="34" y="246" width="262" height="106" rx="9" class="b-dev"/>
+      <text x="48" y="270" class="t" style="fill:var(--dev-ink)">/oss/bin/vehicle_interface</text>
+      <text x="48" y="290" class="ts">• 단일 통합 바이너리 (brake_ecu 등 통합)</text>
+      <text x="48" y="308" class="ts">• SILS_BACKEND=inprocess|morai|carla</text>
+      <text x="48" y="326" class="ts">• Autoware rt/* 토픽 직접 Sub/Pub</text>
+      <text x="48" y="342" class="tt">container (x86_64 · aarch64)</text>
+      <line x1="165" y1="206" x2="165" y2="245" class="ln-g" marker-end="url(#kg)"/>
 
-      <!-- 계층 2: adsw 3형제 (같은 행 = extension 계층) -->
-      <rect x="34"  y="150" width="276" height="46" rx="9" class="b-state"/>
-      <text x="46" y="170" class="t" style="fill:var(--state-ink)">adsw: general</text><text x="46" y="188" class="ts">→ vECU 들 기동 (docker)</text>
-      <rect x="342" y="150" width="292" height="46" rx="9" class="box"/>
-      <text x="354" y="170" class="t" style="fill:var(--ctrl-ink)">adsw: ros2</text><text x="354" y="188" class="ts">→ Autoware 파티션 기동</text>
-      <rect x="666" y="150" width="114" height="46" rx="9" class="box"/>
-      <text x="678" y="170" class="t">adsw: agl</text><text x="678" y="188" class="ts">→ AGL 기동</text>
-      <text x="812" y="176" class="ts">adsw 없음</text><text x="812" y="192" class="tt">(외부 실행)</text>
-      <text x="34" y="216" class="tt">② extension · adsw 3형제 (EXTENSION_PLATFORM 택1 배포)</text>
+      <!-- 2. ext-ros2 스택 -->
+      <rect x="322" y="122" width="320" height="252" rx="12" class="zone"/>
+      <text x="334" y="140" class="zt" style="fill:var(--ctrl-ink)">oss-mmf-ext-ros2 · Autoware 파티션</text>
+      <rect x="334" y="152" width="296" height="54" rx="9" class="box"/>
+      <text x="346" y="174" class="t" style="fill:var(--ctrl-ink)">adsw: ros2 · dds_bridge · rosbridge</text>
+      <text x="346" y="192" class="ts">→ Autoware 인지/판단/제어 컨테이너 기동</text>
+      <rect x="334" y="246" width="94" height="106" rx="9" class="box"/>
+      <text x="344" y="274" class="t" style="fill:var(--ctrl-ink)">인지</text><text x="344" y="294" class="ts">perception</text><text x="344" y="342" class="tt">container</text>
+      <rect x="435" y="246" width="94" height="106" rx="9" class="box"/>
+      <text x="445" y="274" class="t" style="fill:var(--ctrl-ink)">판단</text><text x="445" y="294" class="ts">planning</text><text x="445" y="342" class="tt">container</text>
+      <rect x="536" y="246" width="94" height="106" rx="9" class="box"/>
+      <text x="546" y="274" class="t" style="fill:var(--ctrl-ink)">제어</text><text x="546" y="294" class="ts">control</text><text x="546" y="342" class="tt">container</text>
+      <path d="M460 206 L381 245" class="ln-g" stroke="var(--ctrl)" marker-end="url(#kc)"/>
+      <path d="M482 206 L482 245" class="ln-g" stroke="var(--ctrl)" marker-end="url(#kc)"/>
+      <path d="M504 206 L583 245" class="ln-g" stroke="var(--ctrl)" marker-end="url(#kc)"/>
 
-      <!-- 계층 3: 워크로드 컨테이너 -->
-      <!-- general → vECU ×N -->
-      <rect x="34"  y="250" width="88" height="100" rx="9" class="b-dev"/>
-      <rect x="98" y="260" width="12" height="9" class="box"/><rect x="94" y="262" width="6" height="2.4" class="box"/><rect x="94" y="266" width="6" height="2.4" class="box"/>
-      <text x="44" y="278" class="t" style="fill:var(--dev-ink)">vECU-1★</text><text x="44" y="296" class="ts">개발 대상</text><text x="44" y="342" class="tt">container</text>
-      <rect x="128" y="250" width="88" height="100" rx="9" class="b-state"/>
-      <rect x="192" y="260" width="12" height="9" class="box"/><rect x="188" y="262" width="6" height="2.4" class="box"/><rect x="188" y="266" width="6" height="2.4" class="box"/>
-      <text x="138" y="278" class="t">vECU-2</text><text x="138" y="296" class="ts">brake 등</text><text x="138" y="342" class="tt">container</text>
-      <rect x="222" y="250" width="88" height="100" rx="9" class="b-state"/>
-      <rect x="286" y="260" width="12" height="9" class="box"/><rect x="282" y="262" width="6" height="2.4" class="box"/><rect x="282" y="266" width="6" height="2.4" class="box"/>
-      <text x="232" y="278" class="t">vECU-3</text><text x="232" y="296" class="ts">…N개</text><text x="232" y="342" class="tt">container</text>
-      <!-- ros2 → Autoware 3파티션 (인지/판단/제어) -->
-      <rect x="342" y="250" width="94" height="100" rx="9" class="box"/>
-      <rect x="412" y="260" width="12" height="9" class="box"/><rect x="408" y="262" width="6" height="2.4" class="box"/><rect x="408" y="266" width="6" height="2.4" class="box"/>
-      <text x="352" y="278" class="t" style="fill:var(--ctrl-ink)">인지</text><text x="352" y="296" class="ts">perception</text><text x="352" y="342" class="tt">container</text>
-      <rect x="442" y="250" width="94" height="100" rx="9" class="box"/>
-      <rect x="512" y="260" width="12" height="9" class="box"/><rect x="508" y="262" width="6" height="2.4" class="box"/><rect x="508" y="266" width="6" height="2.4" class="box"/>
-      <text x="452" y="278" class="t" style="fill:var(--ctrl-ink)">판단</text><text x="452" y="296" class="ts">planning</text><text x="452" y="342" class="tt">container</text>
-      <rect x="542" y="250" width="94" height="100" rx="9" class="box"/>
-      <rect x="612" y="260" width="12" height="9" class="box"/><rect x="608" y="262" width="6" height="2.4" class="box"/><rect x="608" y="266" width="6" height="2.4" class="box"/>
-      <text x="552" y="278" class="t" style="fill:var(--ctrl-ink)">제어</text><text x="552" y="296" class="ts">control</text><text x="552" y="342" class="tt">container</text>
-      <!-- agl → AGL -->
-      <rect x="660" y="250" width="124" height="100" rx="9" class="box"/>
-      <rect x="758" y="260" width="12" height="9" class="box"/><rect x="754" y="262" width="6" height="2.4" class="box"/><rect x="754" y="266" width="6" height="2.4" class="box"/>
-      <text x="670" y="278" class="t">AGL</text><text x="670" y="296" class="ts">HMI 등</text><text x="670" y="342" class="tt">container</text>
-      <!-- 외부 → MORAI/rosbag -->
-      <rect x="812" y="250" width="134" height="100" rx="9" class="box"/>
-      <rect x="924" y="260" width="12" height="9" class="box"/><rect x="920" y="262" width="6" height="2.4" class="box"/><rect x="920" y="266" width="6" height="2.4" class="box"/>
-      <text x="822" y="278" class="t" style="fill:var(--state-ink)">MORAI|rosbag</text><text x="822" y="296" class="ts">plant/센서 (택1)</text><text x="822" y="342" class="tt">container</text>
+      <!-- 3. ext-agl 스택 -->
+      <rect x="654" y="122" width="136" height="252" rx="12" class="zone"/>
+      <text x="666" y="140" class="zt">ext-agl</text>
+      <rect x="664" y="152" width="116" height="54" rx="9" class="box"/>
+      <text x="674" y="174" class="t">adsw: agl</text><text x="674" y="192" class="ts">→ AGL HMI</text>
+      <rect x="664" y="246" width="116" height="106" rx="9" class="box"/>
+      <text x="674" y="274" class="t">AGL</text><text x="674" y="294" class="ts">HMI 등</text><text x="674" y="342" class="tt">container</text>
+      <line x1="722" y1="206" x2="722" y2="245" class="ln-g" marker-end="url(#kg)"/>
 
-      <!-- 기동 arrows -->
-      <path d="M150 196 L78 249" class="ln-g" stroke="var(--state)" marker-end="url(#ks)"/>
-      <path d="M172 196 L172 249" class="ln-g" stroke="var(--state)" marker-end="url(#ks)"/>
-      <path d="M194 196 L266 249" class="ln-g" stroke="var(--state)" marker-end="url(#ks)"/>
-      <text x="52" y="234" class="cs">기동 ×N (docker run)</text>
-      <path d="M470 196 L389 249" class="ln-g" stroke="var(--ctrl)" marker-end="url(#kc)"/>
-      <path d="M488 196 L489 249" class="ln-g" stroke="var(--ctrl)" marker-end="url(#kc)"/>
-      <path d="M506 196 L589 249" class="ln-g" stroke="var(--ctrl)" marker-end="url(#kc)"/>
-      <text x="392" y="234" class="cc">파티션 3개 기동</text>
-      <path d="M723 196 L722 249" class="ln-g" stroke="var(--faint)" marker-end="url(#kg)"/>
+      <!-- 4. 외부 시뮬레이터 -->
+      <rect x="802" y="122" width="158" height="252" rx="12" fill="none" stroke="var(--state)" stroke-width="1.4" stroke-dasharray="3 3"/>
+      <text x="814" y="140" class="zt" style="fill:var(--state-ink)">외부 시뮬레이터</text>
+      <text x="814" y="172" class="ts">SILS_BACKEND 선택 시</text>
+      <text x="814" y="190" class="tt">(inprocess 는 내장 실행)</text>
+      <rect x="814" y="246" width="134" height="106" rx="9" class="b-state"/>
+      <text x="824" y="274" class="t" style="fill:var(--state-ink)">MORAI | CARLA</text>
+      <text x="824" y="294" class="ts">rt/ctrl_cmd · Ego</text>
+      <text x="824" y="312" class="ts">rt/carla/&lt;role&gt;/*</text>
+      <text x="824" y="342" class="tt">external / container</text>
 
       <!-- 워크로드 → DDS pipeline -->
-      <line x1="78"  y1="350" x2="78"  y2="409" class="ln-g"/><circle cx="78" cy="350" r="3.5" fill="var(--dev)"/>
-      <line x1="172" y1="350" x2="172" y2="409" class="ln-g"/><circle cx="172" cy="350" r="3.5" fill="var(--state)"/>
-      <line x1="266" y1="350" x2="266" y2="409" class="ln-g"/><circle cx="266" cy="350" r="3.5" fill="var(--state)"/>
-      <line x1="389" y1="350" x2="389" y2="409" class="ln-g"/><circle cx="389" cy="350" r="3.5" fill="var(--ctrl)"/>
-      <line x1="489" y1="350" x2="489" y2="409" class="ln-g"/><circle cx="489" cy="350" r="3.5" fill="var(--ctrl)"/>
-      <line x1="589" y1="350" x2="589" y2="409" class="ln-g"/><circle cx="589" cy="350" r="3.5" fill="var(--ctrl)"/>
-      <line x1="722" y1="350" x2="722" y2="409" class="ln-g"/><circle cx="722" cy="350" r="3.5" fill="var(--faint)"/>
-      <line x1="879" y1="350" x2="879" y2="409" class="ln-g"/><circle cx="879" cy="350" r="3.5" fill="var(--state)"/>
+      <line x1="165" y1="352" x2="165" y2="409" class="ln-g"/><circle cx="165" cy="352" r="3.5" fill="var(--dev)"/>
+      <line x1="381" y1="352" x2="381" y2="409" class="ln-g"/><circle cx="381" cy="352" r="3.5" fill="var(--ctrl)"/>
+      <line x1="482" y1="352" x2="482" y2="409" class="ln-g"/><circle cx="482" cy="352" r="3.5" fill="var(--ctrl)"/>
+      <line x1="583" y1="352" x2="583" y2="409" class="ln-g"/><circle cx="583" cy="352" r="3.5" fill="var(--ctrl)"/>
+      <line x1="722" y1="352" x2="722" y2="409" class="ln-g"/><circle cx="722" cy="352" r="3.5" fill="var(--faint)"/>
+      <line x1="881" y1="352" x2="881" y2="409" class="ln-g"/><circle cx="881" cy="352" r="3.5" fill="var(--state)"/>
 
       <!-- ===== DDS pipeline ===== -->
-      <rect x="20" y="410" width="940" height="56" rx="12" fill="var(--state-soft)" stroke="var(--state)" stroke-width="1.8"/>
-      <text x="40" y="436" class="t" style="fill:var(--state-ink)">③ DDS pipeline</text>
-      <text x="180" y="436" class="ts">VSS(/VIN/Vehicle) · req/resp · sils/tick/* · StartServiceRequest — 같은 MMF_DDS_DOMAIN_ID</text>
-      <text x="40" y="455" class="ts">각 adsw 는 같은 토픽 구독, registry membership 으로 자기 컨테이너만 기동 · lifecycle_mgr 가 조율</text>
+      <rect x="20" y="410" width="940" height="58" rx="12" fill="var(--state-soft)" stroke="var(--state)" stroke-width="1.8"/>
+      <text x="40" y="435" class="t" style="fill:var(--state-ink)">③ FastDDS 공유 버스 (직접 통신 파이프라인)</text>
+      <text x="40" y="454" class="ts">Autoware 직접: rt/control/command/* ↔ rt/vehicle/status/*  ·  MORAI: rt/ctrl_cmd ↔ rt/Ego_topic  ·  CARLA: rt/carla/*</text>
     </svg>
-    <figcaption>스택별 그룹: MMF(lifecycle_mgr·VISS·adsw:general·vECU들) · ros2(adsw:ros2·Autoware) · agl(adsw:agl·AGL) · 외부(MORAI/rosbag). 각 adsw 는 자기 스택 안. 전부 하단 DDS pipeline 에 물린다.</figcaption>
+    <figcaption>단독 vECU(oss-mmf-sils-vecu)는 vehicle_interface 바이너리만 탑재하며 MMF core/ext 이미지와 분리됨. FastDDS로 Autoware·MORAI·CARLA 와 직접 통신.</figcaption>
   </figure>
 
-  <footer>vECU 개발용 SiLS 환경 · 전체 그림 (MORAI 연동은 설계 단계) · 동반: sils-vecu-development-guide · sils-morai-autoware-topology</footer>
+  <footer>vECU 개발용 SiLS 환경 · 단일 vehicle_interface vECU · 다중 IPlantBackend 구현 완료 · 동반: sils-vehicle-interface-autoware · sils-docker-runbook · sils-morai-autoware-topology</footer>
 </div>
 
-<div id="sils-doc-stamp" style="max-width:1100px;margin:2rem auto 1.5rem;padding:.75rem 1rem;border-left:3px solid #f0a800;background:rgba(240,168,0,.08);font:13px/1.6 system-ui,-apple-system,sans-serif;color:inherit;opacity:.9"><strong>이 HTML 은 손으로 만든 시각 요약이며 생성 스크립트가 없다 — 정본은 짝이 되는 <code>.md</code> 다.</strong> 내용이 충돌하면 <code>.md</code> 를 믿을 것. 기준 commit: <code>3c61230</code> · 정합성 점검 2026-08-04.</div>
+<div id="sils-doc-stamp" style="max-width:1100px;margin:2rem auto 1.5rem;padding:.75rem 1rem;border-left:3px solid #0b8f82;background:rgba(11,143,130,.08);font:13px/1.6 system-ui,-apple-system,sans-serif;color:inherit;opacity:.9"><strong>현행화 완료 (2026-11-16):</strong> 단일 <code>vehicle_interface</code> vECU 아키텍처, Autoware FastDDS 직접 통신, 다중 백엔드(<code>InProcess</code>·<code>MORAI</code>·<code>CARLA</code>·<code>Canonical</code>), 레거시 바이너리 격리(<code>SILS_BUILD_LEGACY_*=OFF</code>), 독립 Docker 패키징(<code>runtime-mmf-sils-vecu</code>) 반영. 정본 상세 문서는 짝이 되는 <code>.md</code> 파일을 참조하세요.</div>
 </body>
 </html>

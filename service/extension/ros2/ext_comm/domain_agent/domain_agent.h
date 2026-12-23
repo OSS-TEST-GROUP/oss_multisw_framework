@@ -13,6 +13,10 @@
 //   hmi_launcher(81) --ws--> rosbridge(151) --ROS 평면--> domain_agent(151)
 //                                                          → /opt/mmf/config/domain.env
 //
+// 같은 토픽으로 워크로드 실행 모드(`OSS_WORKLOAD_MODE=k3s|docker`)도 받아 같은 domain.env 에
+// 쓴다 — 보드 모드 역시 HMI Settings 에서 고르고 다른 호스트로 따라가야 한다. 한 파일에 두 종류가
+// 있으므로 쓸 때마다 현재 파일과 합친다(MergeDomainEnv).
+//
 // 왜 ROS 평면인가: 명령이 오는 길이 rosbridge 이고, rosbridge 는 rmw 가
 // `ROS_DOMAIN_ID` 에 올린다. 또 이 명령은 **도메인을 바꾸기 전** 도메인으로 도착해야
 // 하므로(바꾼 뒤엔 서로 안 보인다) 현재 ROS 평면에 붙는 것이 맞다.
@@ -34,6 +38,8 @@
 #include <fastdds/dds/subscriber/Subscriber.hpp>
 #include <fastdds/dds/xtypes/dynamic_types/DynamicType.hpp>
 
+#include <memory>
+#include <mutex>
 #include <string>
 
 // 도메인 ID 유효 범위 (ROS 2 / Fast-DDS 공통).
@@ -59,8 +65,32 @@ struct DomainRequest {
 // 절반만 적용된 도메인 상태를 만들지 않기 위한 의도적 제약이다.
 DomainRequest ParseDomainRequest(const std::string& payload);
 
-// 도메인 파일 본문을 만든다 (hmi_launcher 가 쓰는 것과 같은 형식).
-std::string RenderDomainEnv(int dds, int ros);
+// 워크로드 실행 모드 요청 — `OSS_WORKLOAD_MODE=k3s|docker`. 도메인 요청과 같은 토픽으로 온다.
+// present=false 면 모드 요청이 아니다(도메인 요청으로 처리한다).
+struct WorkloadModeRequest {
+    bool present = false;
+    bool ok = false;
+    std::string mode;
+    std::string error;
+};
+WorkloadModeRequest ParseWorkloadModeRequest(const std::string& payload);
+
+// 도메인 파일 본문을 만든다 (hmi_launcher 가 쓰는 것과 같은 형식). [mode] 가 비면 모드 줄을 쓰지
+// 않는다(= 보드 환경 > 서비스 목록 > docker). 모드는 adsw_manager 가 매 주기 읽으므로 도메인과 달리
+// 컨테이너 재생성이 필요 없다.
+std::string RenderDomainEnv(int dds, int ros, const std::string& mode);
+
+// 현재 도메인 파일 [current] 에 한쪽 요청만 반영한 본문 — [domain] 이나 [mode] 중 null 인 쪽은
+// 현재 값을 그대로 둔다. 도메인 파일을 못 읽으면 [fallback_*](이 프로세스가 도는 도메인)을 쓴다.
+// 알려진 세 키 밖의 줄은 남기지 않는다 — 받은 텍스트처럼 파일도 정규 형식으로만 쓴다.
+std::string MergeDomainEnv(const std::string& current, const DomainRequest* domain,
+                           const std::string* mode, int fallback_dds, int fallback_ros);
+
+// 도메인 파일(·옛 모드 파일) 본문을 상태 토픽의 파일 요약으로 만든다 —
+// "file_dds=..;file_ros=..;file_mode=..". 읽을 수 없는 값은 "?".
+// 모드는 [domain_env], 없으면 [workload_env] — adsw_manager 가 읽는 순서와 같다.
+// 런처는 file_mode 를 차량 단위 모드의 기준으로 삼는다(hmi_launcher WorkloadModeStore).
+std::string SummarizeConfigFiles(const std::string& domain_env, const std::string& workload_env);
 
 // [path] 에 원자적으로 쓴다: 같은 디렉토리 임시파일 → rename.
 // 읽는 쪽(run 스크립트/compose)이 반쯤 쓰인 파일을 보는 일이 없어야 한다.
@@ -107,11 +137,20 @@ class DomainAgent {
     // [idl_root] 는 std_msgs/String.idl 을 찾을 루트, [env_path] 는 쓸 도메인 파일.
     bool Initialize(const std::string& idl_root, const std::string& env_path);
 
-    // payload 를 검증하고 도메인 파일에 반영한다. 성공/실패 모두 상태를 발행한다.
+    // payload 를 검증하고 도메인 파일(또는 모드 파일)에 반영한다. 성공/실패 모두 상태를 발행한다.
     void HandleRequest(const std::string& payload);
 
     // 현재 파일 내용 + 이 프로세스가 보는 도메인을 상태 토픽에 발행한다.
     void PublishState(const std::string& note);
+
+    // 도메인 파일이 이 데몬을 거치지 않고 바뀌었으면(사람이 직접 고침 등) 상태를 다시 발행한다.
+    //
+    // 왜: 상태는 기동·요청 때만 발행되는 latch 라, 파일을 손으로 고치면 런처는 옛 값을 계속
+    // 받는다. 런처가 이 값을 차량 단위 모드의 기준으로 삼으므로(151 실측 2026-12-01: 151 domain.env
+    // 가 docker 로 바뀐 것을 HMI 가 한 달간 몰랐다) 파일이 바뀌면 다시 알려야 한다.
+    // 마운트로 직접 읽을 수 있을 때만 본다 — docker 헬퍼 경유는 컨테이너를 띄우므로 주기 호출하기엔
+    // 무겁다(그 배포에서는 기존대로 기동·요청 때만 발행). 다시 발행했으면 true.
+    bool RepublishIfFilesChanged();
 
   private:
     eprosima::fastdds::dds::DomainParticipant* participant_ = nullptr;
@@ -121,4 +160,19 @@ class DomainAgent {
     eprosima::fastdds::dds::DynamicType::_ref_type string_type_;
     std::unique_ptr<DomainSetListener> listener_;
     std::string env_path_;
+    std::string workload_path_;
+
+    // 컨테이너 경로에 직접, 안 되면 docker.sock 경유로 호스트 경로에 쓴다.
+    // 돌려주는 값은 쓴 방법("direct"|"docker"), 실패면 빈 문자열.
+    std::string WriteConfig(const std::string& path, const std::string& host_path,
+                            const std::string& body, std::string* err);
+    // 같은 두 통로로 읽는다 (상태 보고용).
+    std::string ReadConfig(const std::string& path, const std::string& host_path);
+    // 도메인 파일(·옛 모드 파일)의 요약. [direct_only] 면 마운트 경로만 읽고, 도메인 파일을
+    // 못 읽으면 *ok=false.
+    std::string ReadFilesSummary(bool direct_only, bool* ok);
+
+    // PublishState 는 리스너 스레드(요청)와 main 루프(파일 변경 확인)에서 불린다.
+    std::mutex state_mutex_;
+    std::string last_files_;  // 마지막으로 발행한 파일 요약
 };

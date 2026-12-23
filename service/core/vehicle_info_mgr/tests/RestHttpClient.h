@@ -34,6 +34,10 @@ public:
         curl_easy_setopt(m_curl, CURLOPT_POSTFIELDS, data);
         curl_easy_setopt(m_curl, CURLOPT_POSTFIELDSIZE, (long)size);
         curl_easy_setopt(m_curl, CURLOPT_HTTPHEADER, headers);
+        // 기본값은 연결 300 초·전체 무제한이라, 서버가 패킷을 버리면 업로드 스레드가 수 분씩 멈추고
+        // 그동안 버퍼가 쌓였다. 업로드는 10 초 주기이므로 그 안팎으로 끊는다.
+        curl_easy_setopt(m_curl, CURLOPT_CONNECTTIMEOUT, 5L);
+        curl_easy_setopt(m_curl, CURLOPT_TIMEOUT, 30L);
 
         CURLcode res = curl_easy_perform(m_curl);
         bool success = (res == CURLE_OK);

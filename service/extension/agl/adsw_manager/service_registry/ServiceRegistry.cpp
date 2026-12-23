@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <fstream>
 #include <string>
 #include <yaml-cpp/yaml.h>
 
@@ -66,6 +67,53 @@ std::string ExpandEnvVars(const std::string& in) {
 
 namespace {
 
+// env 파일 한 개의 OSS_WORKLOAD_MODE 값 (없으면 빈 문자열)
+std::string ReadModeKey(const char* path) {
+    std::ifstream in(path);
+    const std::string key = "OSS_WORKLOAD_MODE=";
+    std::string line;
+    while (std::getline(in, line)) {
+        const auto b = line.find_first_not_of(" \t");
+        if (b == std::string::npos || line.compare(b, key.size(), key) != 0) {
+            continue;
+        }
+        std::string v = line.substr(b + key.size());
+        v.erase(v.find_last_not_of(" \t\r") + 1);
+        return v;
+    }
+    return "";
+}
+
+}  // namespace
+
+std::string ReadWorkloadModeFile() {
+    const char* d = std::getenv("MMF_DOMAIN_ENV_FILE");
+    const char* w = std::getenv("MMF_WORKLOAD_ENV_FILE");
+    for (const char* path : {(d != nullptr && *d != '\0') ? d : kDefaultDomainEnvFile,
+                             (w != nullptr && *w != '\0') ? w : kLegacyWorkloadEnvFile}) {
+        std::string v = ReadModeKey(path);
+        if (!v.empty()) {
+            return v;
+        }
+    }
+    return "";
+}
+
+std::string ResolveWorkloadMode(const std::string& entry_value) {
+    const char* env = std::getenv("OSS_WORKLOAD_MODE");
+    std::string mode = ReadWorkloadModeFile();
+    if (mode.empty()) {
+        mode = (env != nullptr && *env != '\0') ? env : entry_value;
+    }
+    if (mode.empty() || mode == "k3s" || mode == "docker") {
+        return mode.empty() ? "docker" : mode;
+    }
+    fprintf(stderr, "[ServiceRegistry] unknown workload mode '%s' — using docker\n", mode.c_str());
+    return "docker";
+}
+
+namespace {
+
 // yaml 시퀀스를 문자열 벡터로 읽으면서 환경변수를 확장한다.
 void AppendExpanded(const YAML::Node& seq, std::vector<std::string>& out) {
     for (const auto& item : seq) {
@@ -124,6 +172,19 @@ void AppendExpanded(const YAML::Node& seq, std::vector<std::string>& out) {
                 }
                 if (entry["command_args"]) {
                     AppendExpanded(entry["command_args"], docker.command_args);
+                }
+                // k3s 우선 · docker 대체 (AppDockerInfo 주석). 켜고 끄는 것은 workload_mode 다.
+                if (entry["workload_mode"]) {
+                    docker.workload_mode = ExpandEnvVars(entry["workload_mode"].as<std::string>());
+                }
+                if (entry["k3s_workload"]) {
+                    docker.k3s_workload = ExpandEnvVars(entry["k3s_workload"].as<std::string>());
+                }
+                if (entry["k3s_grace_sec"]) {
+                    docker.k3s_grace_sec = entry["k3s_grace_sec"].as<int>();
+                }
+                if (entry["entrypoint"]) {
+                    docker.entrypoint = ExpandEnvVars(entry["entrypoint"].as<std::string>());
                 }
                 docker_info_.emplace(name, std::move(docker));
 

@@ -1,0 +1,40 @@
+#ifndef __morai_msgs__msg__EgoVehicleStatus__idl__
+#define __morai_msgs__msg__EgoVehicleStatus__idl__
+
+#include "std_msgs/msg/Header.idl"
+#include "geometry_msgs/msg/Vector3.idl"
+
+module morai_msgs {
+  module msg {
+    struct EgoVehicleStatus {
+      std_msgs::msg::Header header;
+      int32 unique_id;
+      geometry_msgs::msg::Vector3 acceleration;
+      geometry_msgs::msg::Vector3 position;
+      geometry_msgs::msg::Vector3 velocity;
+      geometry_msgs::msg::Vector3 angular_velocity;
+      double heading;
+      double accel;
+      double brake;
+      double front_steer;
+      double rear_steer;
+      float tire_lateral_force_fl;
+      float tire_lateral_force_fr;
+      float tire_lateral_force_rl;
+      float tire_lateral_force_rr;
+      float side_slip_angle_fl;
+      float side_slip_angle_fr;
+      float side_slip_angle_rl;
+      float side_slip_angle_rr;
+      float tire_cornering_stiffness_fl;
+      float tire_cornering_stiffness_fr;
+      float tire_cornering_stiffness_rl;
+      float tire_cornering_stiffness_rr;
+      float distance_left_lane_boundary;
+      float distance_right_lane_boundary;
+      float cross_track_error;
+    };
+  };
+};
+
+#endif

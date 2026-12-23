@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <thread>
 #include <chrono>
+#include <cmath>
 #include <nlohmann/json.hpp>
 
 OtamActorService::OtamActorService() {
@@ -71,6 +72,19 @@ void OtamActorService::Initialize() {
         std::make_shared<otamanager::GetAppUpdateSettingsResponsePubSubType>();
     CreateDdsForTopic<otamanager::GetAppUpdateSettingsResponse>(kTopicGetAppUpdateSettingsResponse,
                       get_settings_resp_type);
+    // Initialize SetOtaServerConfig (Request) — runtime OTA endpoint/credential
+    auto set_server_config_type =
+        std::make_shared<otamanager::SetOtaServerConfigPubSubType>();
+    set_ota_server_config_listener_ =
+        std::make_shared<SetOtaServerConfigListener>(this);
+    CreateDdsForTopic<otamanager::SetOtaServerConfig>(kTopicSetOtaServerConfig,
+                      set_server_config_type, set_ota_server_config_listener_);
+    // Initialize SetOtaServerConfigResponse (Response)
+    auto set_server_config_resp_type =
+        std::make_shared<otamanager::SetOtaServerConfigResponsePubSubType>();
+    CreateDdsForTopic<otamanager::SetOtaServerConfigResponse>(
+                      kTopicSetOtaServerConfigResponse,
+                      set_server_config_resp_type);
     // Initialize SetAppUpdateSettings (Request)
     auto set_settings_type =
         std::make_shared<otamanager::SetAppUpdateSettingsPubSubType>();
@@ -162,6 +176,19 @@ void OtamActorService::Start() {
   std::cout << "OtamActorService: Starting OtamActorService." << std::endl;
 }
 
+void OtamActorService::WaitForNotifyThreadsForTest() {
+    // Move the threads out first: a thread must never be joined while holding
+    // the mutex that PublishSetAppUpdateResponse takes to add new threads.
+    std::vector<std::thread> threads;
+    {
+        std::lock_guard<std::mutex> lk(notify_threads_mutex_);
+        threads.swap(notify_threads_);
+    }
+    for (auto& t : threads) {
+        if (t.joinable()) t.join();
+    }
+}
+
 void OtamActorService::Stop() {
     std::cout << "OtamActorService: Stopping OtamActorService." << std::endl;
 
@@ -249,6 +276,31 @@ void OtamActorService::OnAppUpdateSettingsRequested(
       msg.app_name(),
       result.app_settings,
       ret_code);
+}
+
+void OtamActorService::OnSetOtaServerConfigReceived(
+    const otamanager::SetOtaServerConfig& msg) {
+  // Never log the token — this line is the audit trail, not a secret dump.
+  std::cout << "OtamActorService: SetOtaServerConfig received - id: "
+            << msg.id() << ", url: "
+            << (msg.url().empty() ? "(unchanged)" : msg.url())
+            << ", token: " << (msg.token().empty() ? "(unchanged)" : "(set)")
+            << std::endl;
+
+  if (!otam_server_service_) {
+    std::string err_msg = "Failed: SetOtaServerConfig - server service missing";
+    std::cerr << "OtamActorService: " << err_msg << std::endl;
+    if (otam_diagnostic_service_) {
+      otam_diagnostic_service_->PublishOtaMgrInfo(
+          static_cast<int32_t>(OtamError::FAILED), err_msg);
+    }
+    PublishSetOtaServerConfigResponse(msg.id(), ReturnValue::FAIL);
+    return;
+  }
+
+  const ReturnValue rc =
+      otam_server_service_->SetServerConfig(msg.url(), msg.token());
+  PublishSetOtaServerConfigResponse(msg.id(), rc);
 }
 
 void OtamActorService::OnSetAppUpdateSettingsReceived(
@@ -512,7 +564,7 @@ void OtamActorService::StartVissTimeoutWatcher(int32_t request_id) {
           "Failed: VISS response timeout (missing: " + missing + ")");
     }
     try {
-      PublishSetAppUpdateResponse(msg_id, app_name, ReturnValue::FAIL);
+      PublishSetAppUpdateResponse(msg_id, app_name, ReturnValue::FAIL, false);
     } catch (const std::exception& e) {
       std::cerr << "OtamActorService: Failed to publish VISS timeout FAIL: "
                 << e.what() << std::endl;
@@ -550,44 +602,16 @@ void OtamActorService::OnSetServiceModeResponseReceived(
   if (success) {
     std::cout << "OtamActorService: SetServiceModeResponse SUCCESS (request_id: "
               << target_key << ")" << std::endl;
+    PendingUpdateRequest request_copy = pending_updates_.at(target_key);
+    pending_updates_.erase(target_key);
+    lock.unlock();
+
     if (otam_diagnostic_service_) {
       otam_diagnostic_service_->PublishOtaMgrInfo(
           static_cast<int32_t>(OtamError::SUCCEEDED), "Success: Service mode changed to OTA_MODE");
     }
 
-    const bool vehicle_info_enabled =
-        otam_server_service_ && otam_server_service_->IsVehicleInfoEnabled();
-
-    if (vehicle_info_enabled && otam_vehicle_service_) {
-      // Request vehicle info — called while holding the lock (map still valid)
-      std::cout << "OtamActorService: Requesting vehicle info (vehicle_info_enabled=true)" << std::endl;
-      otam_vehicle_service_->RequestVehicleInfo(target_key, "Vehicle.LowVoltageSystemState");
-      otam_vehicle_service_->RequestVehicleInfo(target_key, "Vehicle.Speed");
-      otam_vehicle_service_->RequestVehicleInfo(
-          target_key, "Vehicle.Powertrain.TractionBattery.StateOfCharge.Current");
-      StartVissTimeoutWatcher(target_key);
-    } else if (vehicle_info_enabled && !otam_vehicle_service_) {
-      std::cerr << "OtamActorService: OtamVehicleService not available" << std::endl;
-      pending_updates_.erase(target_key);
-      lock.unlock();
-      if (otam_diagnostic_service_) {
-        otam_diagnostic_service_->PublishOtaMgrInfo(
-            static_cast<int32_t>(OtamError::FAILED), "Failed: OtamVehicleService not available");
-      }
-      try {
-        PublishSetAppUpdateResponse(msg_id, app_name, ReturnValue::FAIL);
-      } catch (const std::exception& e) {
-        std::cerr << "OtamActorService: Failed to publish FAIL response: " << e.what() << std::endl;
-      }
-    } else {
-      // vehicle_info_enabled == false: skip vehicle state query, proceed directly to update
-      std::cout << "OtamActorService: Vehicle info check disabled, skipping to update (request_id: "
-                << target_key << ")" << std::endl;
-      PendingUpdateRequest request_copy = pending_updates_.at(target_key);
-      pending_updates_.erase(target_key);
-      lock.unlock();
-      ProcessPendingUpdate(request_copy);
-    }
+    ProcessPendingUpdate(request_copy);
   } else {
     std::cerr << "OtamActorService: SetServiceModeResponse FAIL (request_id: "
               << target_key << ")" << std::endl;
@@ -623,7 +647,8 @@ void OtamActorService::OnAppUpdateRequested(
     PublishSetAppUpdateResponse(
         msg.id(),
         msg.app_name(),
-        ReturnValue::FAIL);
+        ReturnValue::FAIL,
+        false);
     return;
   }
 
@@ -641,31 +666,41 @@ void OtamActorService::OnAppUpdateRequested(
     PublishSetAppUpdateResponse(
         msg.id(),
         msg.app_name(),
-        ReturnValue::FAIL);
+        ReturnValue::FAIL,
+        false);
     return;
-  }
-
-  // Generate unique request ID and create pending request
-  int32_t request_id;
-  {
-    std::lock_guard<std::mutex> lock(pending_updates_mutex_);
-    request_id = next_request_id_++;
-    pending_updates_.emplace(request_id, PendingUpdateRequest(msg.id(), msg.app_name()));
   }
 
   const bool lifecycle_enabled = otam_server_service_->IsLifecycleEnabled();
 
-  if (lifecycle_enabled) {
+  int32_t request_id;
+  {
+    std::lock_guard<std::mutex> lock(pending_updates_mutex_);
+    request_id = next_request_id_++;
+    if (vehicle_info_enabled || lifecycle_enabled) {
+      auto res = pending_updates_.emplace(request_id, PendingUpdateRequest(msg.id(), msg.app_name()));
+      res.first->second.service_mode_pending = (!vehicle_info_enabled && lifecycle_enabled);
+    }
+  }
+
+  if (vehicle_info_enabled) {
+    // Query VISS vehicle state & SoC BEFORE switching lifecycle into OTA_MODE (SWRS_MMF_ST_004)
+    std::cout << "OtamActorService: Created pending request (request_id: "
+              << request_id << "), querying vehicle info before OTA_MODE..." << std::endl;
+    otam_vehicle_service_->RequestVehicleInfo(request_id, "Vehicle.LowVoltageSystemState");
+    otam_vehicle_service_->RequestVehicleInfo(request_id, "Vehicle.Speed");
+    otam_vehicle_service_->RequestVehicleInfo(
+        request_id, "Vehicle.Powertrain.TractionBattery.StateOfCharge.Current");
+    StartVissTimeoutWatcher(request_id);
+  } else if (lifecycle_enabled) {
     std::cout << "OtamActorService: Created pending request (request_id: "
               << request_id << "), sending SetServiceModeRequest..." << std::endl;
     SendSetServiceModeRequest(request_id);
   } else {
-    std::cout << "OtamActorService: Lifecycle check disabled, bypassing SetServiceModeRequest"
-              << " (request_id: " << request_id << ")" << std::endl;
-    // Synthesize a SUCCESS response to trigger the post-service-mode flow
-    lifecyclemgr::SetServiceModeResponse synthetic;
-    synthetic.ret_code(lifecyclemgr::ReturnCode::SUCCESS);
-    OnSetServiceModeResponseReceived(synthetic);
+    PendingUpdateRequest request_copy(msg.id(), msg.app_name());
+    std::cout << "OtamActorService: Lifecycle and vehicle info checks disabled (request_id: "
+              << request_id << "), proceeding to update" << std::endl;
+    ProcessPendingUpdate(request_copy);
   }
 }
 
@@ -691,13 +726,45 @@ void OtamActorService::OnVehicleInfoReceived(
 
   // Check if all required info has been received
   if (request.pending_info.empty()) {
-    std::cout << "OtamActorService: All vehicle info collected for request "
-              << request_id << ", processing update..." << std::endl;
+    if (request.service_mode_pending) {
+      // Already awaiting SetServiceModeResponse (vehicle_info_enabled=false injection path)
+      return;
+    }
 
-    PendingUpdateRequest request_copy = request;
-    pending_updates_.erase(it);
-    lock.unlock();
-    ProcessPendingUpdate(request_copy);
+    std::string err_msg;
+    if (!ValidateVehicleConditions(request, err_msg)) {
+      const int32_t msg_id = request.msg_id;
+      const std::string app_name = request.app_name;
+      pending_updates_.erase(it);
+      lock.unlock();
+
+      if (otam_diagnostic_service_) {
+        otam_diagnostic_service_->PublishOtaMgrInfo(static_cast<int32_t>(OtamError::FAILED), err_msg);
+      }
+      try {
+        // Vehicle checks ran before SetServiceMode(OTA_MODE), so do not emit NORMAL restore.
+        PublishSetAppUpdateResponse(msg_id, app_name, ReturnValue::FAIL, false);
+      } catch (const std::exception& e) {
+        std::cerr << "OtamActorService: Failed to publish FAIL response: " << e.what() << std::endl;
+      }
+      return;
+    }
+
+    const bool lifecycle_enabled = otam_server_service_ && otam_server_service_->IsLifecycleEnabled();
+    if (lifecycle_enabled) {
+      std::cout << "OtamActorService: Vehicle conditions met for request "
+                << request_id << ", sending SetServiceModeRequest(OTA_MODE)..." << std::endl;
+      request.service_mode_pending = true;
+      lock.unlock();
+      SendSetServiceModeRequest(request_id);
+    } else {
+      std::cout << "OtamActorService: All vehicle info collected for request "
+                << request_id << ", lifecycle disabled -> processing update..." << std::endl;
+      PendingUpdateRequest request_copy = request;
+      pending_updates_.erase(it);
+      lock.unlock();
+      ProcessPendingUpdate(request_copy);
+    }
     return;
   } else {
     std::cout << "OtamActorService: Still waiting for vehicle info: ";
@@ -708,11 +775,14 @@ void OtamActorService::OnVehicleInfoReceived(
   }
 }
 
-void OtamActorService::ProcessPendingUpdate(const PendingUpdateRequest& request) {
-  std::cout << "OtamActorService: Processing pending update for app: "
-            << request.app_name << std::endl;
+bool OtamActorService::ValidateVehicleConditions(
+    const PendingUpdateRequest& request, std::string& err_msg) const {
+  const bool vehicle_info_enabled =
+      otam_server_service_ && otam_server_service_->IsVehicleInfoEnabled();
+  if (!vehicle_info_enabled) {
+    return true;
+  }
 
-  // Get vehicle state and speed from collected info
   std::string vehicle_state;
   std::string vehicle_speed;
 
@@ -729,56 +799,52 @@ void OtamActorService::ProcessPendingUpdate(const PendingUpdateRequest& request)
   std::cout << "OtamActorService: Vehicle state: " << vehicle_state
             << ", Vehicle speed: " << vehicle_speed << std::endl;
 
-  // Skip vehicle condition check when vehicle_info_enabled == false
+  if (vehicle_state == "acc") {
+    std::cout << "OtamActorService: Vehicle is in ACC state - OTA update allowed" << std::endl;
+  } else if (vehicle_state == "ignition" && vehicle_speed == "0") {
+    std::cout << "OtamActorService: Vehicle is in IGNITION state with speed 0 - OTA update allowed" << std::endl;
+  } else {
+    std::cerr << "OtamActorService: Vehicle condition not met for OTA update"
+              << " (state: " << vehicle_state << ", speed: " << vehicle_speed << ")" << std::endl;
+    err_msg = "Failed: Vehicle condition not met for OTA update (state: "
+              + vehicle_state + ", speed: " + vehicle_speed + ")";
+    return false;
+  }
+
+  const double threshold = otam_server_service_->GetBatteryThresholdPercent();
+  auto soc_it = request.vehicle_info.find("Vehicle.Powertrain.TractionBattery.StateOfCharge.Current");
+  const std::string soc_str = (soc_it != request.vehicle_info.end()) ? soc_it->second : "";
+  double soc = -1.0;
+  try {
+    if (!soc_str.empty()) soc = std::stod(soc_str);
+  } catch (const std::exception&) {
+    soc = -1.0;
+  }
+
+  if (!std::isfinite(soc) || soc < threshold) {
+    std::cerr << "OtamActorService: Battery SoC below threshold"
+              << " (soc: " << soc_str << ", threshold: " << threshold << ")" << std::endl;
+    err_msg = "Failed: Battery SoC below threshold (soc: " + soc_str
+              + ", threshold: " + std::to_string(threshold) + ")";
+    return false;
+  }
+
+  return true;
+}
+
+void OtamActorService::ProcessPendingUpdate(const PendingUpdateRequest& request) {
+  std::cout << "OtamActorService: Processing pending update for app: "
+            << request.app_name << std::endl;
+
   const bool vehicle_info_enabled =
       otam_server_service_ && otam_server_service_->IsVehicleInfoEnabled();
 
   if (vehicle_info_enabled) {
-    // Check vehicle condition: acc, or ignition with speed 0
-    if (vehicle_state == "acc") {
-      std::cout << "OtamActorService: Vehicle is in ACC state - OTA update allowed" << std::endl;
-    } else if (vehicle_state == "ignition" && vehicle_speed == "0") {
-      std::cout << "OtamActorService: Vehicle is in IGNITION state with speed 0 - OTA update allowed" << std::endl;
-    } else {
-      std::cerr << "OtamActorService: Vehicle condition not met for OTA update"
-                << " (state: " << vehicle_state << ", speed: " << vehicle_speed << ")" << std::endl;
-
+    std::string err_msg;
+    if (!ValidateVehicleConditions(request, err_msg)) {
       if (otam_diagnostic_service_) {
-        std::string err_msg = "Failed: Vehicle condition not met for OTA update (state: "
-                              + vehicle_state + ", speed: " + vehicle_speed + ")";
         otam_diagnostic_service_->PublishOtaMgrInfo(static_cast<int32_t>(OtamError::FAILED), err_msg);
       }
-
-      try {
-        PublishSetAppUpdateResponse(request.msg_id, request.app_name, ReturnValue::FAIL);
-      } catch (const std::exception& e) {
-        std::cerr << "OtamActorService: Failed to publish FAIL response: " << e.what() << std::endl;
-      }
-      return;
-    }
-
-    // Battery State-of-Charge check. Reject update when battery below threshold
-    // to prevent mid-update battery drain.
-    const double threshold = otam_server_service_->GetBatteryThresholdPercent();
-    auto soc_it = request.vehicle_info.find("Vehicle.Powertrain.TractionBattery.StateOfCharge.Current");
-    const std::string soc_str = (soc_it != request.vehicle_info.end()) ? soc_it->second : "";
-    double soc = -1.0;
-    try {
-      if (!soc_str.empty()) soc = std::stod(soc_str);
-    } catch (const std::exception&) {
-      soc = -1.0;  // unparseable → treated as unknown, rejected below
-    }
-
-    if (soc < threshold) {
-      std::cerr << "OtamActorService: Battery SoC below threshold"
-                << " (soc: " << soc_str << ", threshold: " << threshold << ")" << std::endl;
-
-      if (otam_diagnostic_service_) {
-        std::string err_msg = "Failed: Battery SoC below threshold (soc: " + soc_str
-                              + ", threshold: " + std::to_string(threshold) + ")";
-        otam_diagnostic_service_->PublishOtaMgrInfo(static_cast<int32_t>(OtamError::FAILED), err_msg);
-      }
-
       try {
         PublishSetAppUpdateResponse(request.msg_id, request.app_name, ReturnValue::FAIL);
       } catch (const std::exception& e) {
@@ -861,6 +927,30 @@ void OtamActorService::PublishAppUpdateSettingsResponse(
             << std::endl;
 }
 
+void OtamActorService::PublishSetOtaServerConfigResponse(
+    int32_t id,
+    ReturnValue code) {
+  auto it = dds_registry_.find(kTopicSetOtaServerConfigResponse);
+  if (it == dds_registry_.end()) {
+    std::string err_msg = std::string("Failed: DDS not found for topic: ") + kTopicSetOtaServerConfigResponse;
+    std::cerr << "OtamActorService: " << err_msg << std::endl;
+    if (otam_diagnostic_service_) {
+      otam_diagnostic_service_->PublishOtaMgrInfo(static_cast<int32_t>(OtamError::FAILED), err_msg);
+    }
+    return;
+  }
+
+  auto response =
+      std::make_shared<otamanager::SetOtaServerConfigResponse>();
+  response->id(id);
+  response->ret_code(code);
+
+  it->second->Write(std::static_pointer_cast<void>(response));
+  std::cout << "OtamActorService: Published "
+            << "SetOtaServerConfigResponse - id: " << id
+            << std::endl;
+}
+
 void OtamActorService::PublishSetAppUpdateSettingsResponse(
     int32_t id,
     ReturnValue code) {
@@ -916,7 +1006,8 @@ void OtamActorService::PublishAppUpdateStateResponse(
 void OtamActorService::PublishSetAppUpdateResponse(
     int32_t id,
     const std::string& app_name,
-    ReturnValue code) {
+    ReturnValue code,
+    bool restore_normal_mode) {
   // Notify registered clients on failure first, so clients are informed even if the
   // DDS path is unavailable (e.g., topic not registered, write throws, no subscribers).
   if (code == ReturnValue::FAIL && otam_client_service_) {
@@ -928,9 +1019,9 @@ void OtamActorService::PublishSetAppUpdateResponse(
     }
   }
 
-  // F013: Restore Lifecycle to NORMAL on any OTA failure so other services can resume.
-  // Skipped when lifecycle integration is disabled.
-  if (code == ReturnValue::FAIL && otam_server_service_
+  // F013: Restore Lifecycle to NORMAL on any OTA failure after entering OTA_MODE.
+  // Skipped when lifecycle integration is disabled or when vehicle validation failed prior to OTA_MODE.
+  if (code == ReturnValue::FAIL && restore_normal_mode && otam_server_service_
       && otam_server_service_->IsLifecycleEnabled()) {
     WriteServiceModeRequestInternal(0, lifecyclemgr::ServiceMode::NORMAL);
   }
@@ -964,7 +1055,13 @@ void OtamActorService::PublishSetAppUpdateResponse(
                   << app_name << std::endl;
 
         auto start_time = std::chrono::steady_clock::now();
-        const auto timeout_duration = std::chrono::seconds(10);
+        const auto timeout_duration = notify_timeout_;
+        // 바로 직후에는 허브의 Application 에 새 operation 이 아직 없어 operationState 가 "None" 이다
+        // (223 실측 2026-12-15: POST 0.2 초 뒤 None → 11 초 뒤 Succeeded). 예전에는 "Running" 만
+        // 계속 폴링해 None 을 최종 상태로 한 번 알리고 끝났다 — 클라이언트는 status=None 만 받았다.
+        // 그래서 None 도 진행 중으로 보고 끝 상태(Succeeded/Failed/Error 등)까지 기다리며,
+        // 같은 상태를 반복해 알리지 않고 바뀔 때만 알린다. None 은 알리지 않는다(의미 없는 값).
+        std::string last_notified;
 
         bool keep_polling = true;
         while (keep_polling && !stopping_.load()) {
@@ -987,14 +1084,24 @@ void OtamActorService::PublishSetAppUpdateResponse(
             }
           }
 
-          otam_client_service_->NotifyAppUpdateStatus(app_name, operation_state);
-          std::cout << "OtamActorService: Notified client for " << app_name
-                    << " with state: " << operation_state << std::endl;
+          const bool pending = (operation_state == "None" || operation_state == "Running");
+          if (operation_state != "None" && operation_state != last_notified) {
+            otam_client_service_->NotifyAppUpdateStatus(app_name, operation_state);
+            last_notified = operation_state;
+            std::cout << "OtamActorService: Notified client for " << app_name
+                      << " with state: " << operation_state << std::endl;
+          }
 
-          if (operation_state == "Running") {
+          if (pending) {
             auto elapsed = std::chrono::steady_clock::now() - start_time;
             if (elapsed >= timeout_duration) {
-              std::cerr << "OtamActorService: Timeout (10s) for " << app_name << std::endl;
+              std::cerr << "OtamActorService: Timeout ("
+                        << std::chrono::duration_cast<std::chrono::seconds>(timeout_duration).count()
+                        << "s) for " << app_name << " state: " << operation_state << std::endl;
+              if (last_notified.empty()) {
+                // 끝내 한 번도 상태를 못 받았다 — 클라이언트가 기다리지 않게 Unknown 으로 알린다
+                otam_client_service_->NotifyAppUpdateStatus(app_name, "Unknown");
+              }
               keep_polling = false;
             } else {
               // Sleep in 50ms slices to react to the stopping_ flag promptly
@@ -1042,6 +1149,30 @@ void OtamActorService::GetAppUpdateSettingsListener::on_data_available(eprosima:
     }
     catch (const std::exception& e) {
         std::string err_msg = "GetAppUpdateSettingsListener: Exception in data callback: " + std::string(e.what());
+        std::cerr << err_msg << std::endl;
+        if (service_->otam_diagnostic_service_) {
+            service_->otam_diagnostic_service_->PublishOtaMgrInfo(static_cast<int32_t>(OtamError::FAILED), err_msg);
+        }
+    }
+}
+
+void OtamActorService::SetOtaServerConfigListener::on_data_available(eprosima::fastdds::dds::DataReader* reader) {
+    otamanager::SetOtaServerConfig message;
+    eprosima::fastdds::dds::SampleInfo info;
+
+    try {
+        if (reader->take_next_sample(&message, &info) == eprosima::fastdds::dds::RETCODE_OK) {
+            if (info.valid_data) {
+                service_->OnSetOtaServerConfigReceived(message);
+            } else {
+                std::cout << "SetOtaServerConfigListener: Received invalid data sample" << std::endl;
+            }
+        } else {
+            std::cout << "SetOtaServerConfigListener: Failed to read message sample" << std::endl;
+        }
+    }
+    catch (const std::exception& e) {
+        std::string err_msg = "SetOtaServerConfigListener: Exception in data callback: " + std::string(e.what());
         std::cerr << err_msg << std::endl;
         if (service_->otam_diagnostic_service_) {
             service_->otam_diagnostic_service_->PublishOtaMgrInfo(static_cast<int32_t>(OtamError::FAILED), err_msg);
@@ -1270,6 +1401,7 @@ void OtamActorService::DeleteClientRegistrationListener::on_data_available(
         }
     }
 }
+// LCOV_EXCL_STOP
 
 void OtamActorService::OnDeleteClientRegistrationRequested(
     const otamanager::DeleteOtaClientRegistration& msg) {

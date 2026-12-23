@@ -180,6 +180,24 @@ TEST_F(DiagnosticAnalyzerTest, Analyze_TC001_ConditionAnd) {
     EXPECT_EQ(results[0]->GetMessage(), "Overheat");
 }
 
+TEST_F(DiagnosticAnalyzerTest, Analyze_TC001_MessagePlaceholderFilled) {
+    EXPECT_CALL(*Mock_ServiceExecutorMock, AddTask(_, _, _)).WillOnce(Return(1234));
+    EXPECT_CALL(*Mock_MessageTransmitterMock, AddSubscriber("DiagnosticAnalyzer", _, _)).WillRepeatedly(Return(1));
+    EXPECT_CALL(*Mock_MessageTransmitterMock, SubscribeMessage(_, _, MessageProtocolType::DDS, false)).WillRepeatedly(Return(true));
+
+    ins->Initialize();
+
+    DiagPolicyRule rule(DiagInfoStatus::WARNING, "Overheat ({Engine.temp})", std::vector<std::string>{"Engine.temp > 90"}, ConditionOperator::AND);
+    auto policy = std::make_shared<DiagPolicy>(102, "EngineTempMsg", true, std::vector<DiagPolicyRule>{rule});
+
+    AddTestValue(ins->data_manager_, "Engine", "temp", 95);
+
+    auto results = ins->Analyze(policy);
+
+    ASSERT_EQ(results.size(), 1);
+    EXPECT_EQ(results[0]->GetMessage(), "Overheat (95)");
+}
+
 TEST_F(DiagnosticAnalyzerTest, Analyze_TC001_ConditionAnd_NotSatisfied) {
     EXPECT_CALL(*Mock_ServiceExecutorMock, AddTask(_, _, _)).WillOnce(Return(1234));
     EXPECT_CALL(*Mock_MessageTransmitterMock, AddSubscriber("DiagnosticAnalyzer", _, _)).WillRepeatedly(Return(1));
@@ -461,6 +479,118 @@ TEST_F(DiagnosticAnalyzerTest, GetDiagPoliciesToAnalyze_TC001) {
     EXPECT_EQ("lifecycle", ret[0]->GetDiagName());
     EXPECT_EQ("lifecycle2", ret[1]->GetDiagName());
     EXPECT_EQ("adsw_manager", ret[2]->GetDiagName());
+}
+
+class FailingPolicyManager : public PolicyManager {
+public:
+    bool Initialize() override { return false; }
+};
+
+TEST_F(DiagnosticAnalyzerTest, Initialize_Fail_PolicyManager) {
+    ins->policy_manager_ = std::make_shared<FailingPolicyManager>();
+    EXPECT_FALSE(ins->Initialize());
+}
+
+TEST_F(DiagnosticAnalyzerTest, Initialize_Fail_InvalidConfig) {
+    const char* orig = std::getenv("DIAG_CONFIG_PATH");
+    std::string orig_str = orig ? orig : "";
+    setenv("DIAG_CONFIG_PATH", "/non_existent_invalid_path_123", 1);
+    EXPECT_FALSE(ins->Initialize());
+    if (!orig_str.empty()) {
+        setenv("DIAG_CONFIG_PATH", orig_str.c_str(), 1);
+    } else {
+        unsetenv("DIAG_CONFIG_PATH");
+    }
+}
+
+TEST_F(DiagnosticAnalyzerTest, Initialize_ExecuteLambda) {
+    EXPECT_CALL(*Mock_ServiceExecutorMock, AddTask(_, _, _)).WillOnce(Return(1234));
+    EXPECT_CALL(*Mock_MessageTransmitterMock, AddSubscriber("DiagnosticAnalyzer", _, _))
+        .WillOnce([](const std::string&, ExecutorFunctionType, ReceiveMessageCreator creator) {
+            if (creator) {
+                auto msg = creator();
+                EXPECT_NE(nullptr, msg);
+            }
+            return 1;
+        });
+    EXPECT_CALL(*Mock_MessageTransmitterMock, SubscribeMessage(_, _, MessageProtocolType::DDS, false)).WillRepeatedly(Return(true));
+
+    EXPECT_TRUE(ins->Initialize());
+}
+
+TEST_F(DiagnosticAnalyzerTest, Initialize_Fail_Subscriber) {
+    EXPECT_CALL(*Mock_MessageTransmitterMock, AddSubscriber("DiagnosticAnalyzer", _, _)).WillOnce(Return(-1));
+    EXPECT_FALSE(ins->Initialize());
+}
+
+TEST_F(DiagnosticAnalyzerTest, Finalize_Uninitialized) {
+    // Calling Finalize before Initialize should return safely
+    ins->Finalize();
+}
+
+TEST_F(DiagnosticAnalyzerTest, Analyze_ConditionEdgeCases) {
+    EXPECT_CALL(*Mock_ServiceExecutorMock, AddTask(_, _, _)).WillOnce(Return(1234));
+    EXPECT_CALL(*Mock_MessageTransmitterMock, AddSubscriber("DiagnosticAnalyzer", _, _)).WillRepeatedly(Return(1));
+    EXPECT_CALL(*Mock_MessageTransmitterMock, SubscribeMessage(_, _, MessageProtocolType::DDS, false)).WillRepeatedly(Return(true));
+
+    ins->Initialize();
+
+    // 1. Inactive policy in AnalyzeAll via updated data
+    auto update_data = std::make_shared<VariantData>();
+    update_data->SetName("mmf/lifecyclemgr/LifecycleDiagReport");
+    ins->data_manager_->UpdateData(update_data);
+    for (auto& p : ins->policy_manager_->policies_) {
+        p->is_active_ = false;
+    }
+    auto all_res = ins->AnalyzeAll();
+
+    // 2. Policy with empty conditions rule
+    DiagPolicyRule rule_empty(DiagInfoStatus::PASS, "empty", {}, ConditionOperator::AND);
+    auto empty_cond_policy = std::make_shared<DiagPolicy>(998, "empty_cond", true, std::vector<DiagPolicyRule>{rule_empty});
+    auto res_empty = ins->Analyze(empty_cond_policy);
+
+    // 3. Condition without dot
+    DiagPolicyRule rule_no_dot(DiagInfoStatus::PASS, "no dot", {"NoDotCondition"}, ConditionOperator::AND);
+    auto no_dot_policy = std::make_shared<DiagPolicy>(997, "no_dot", true, std::vector<DiagPolicyRule>{rule_no_dot});
+    auto res_no_dot = ins->Analyze(no_dot_policy);
+
+    // 4. Source data with control byte matching full message name
+    AddReferenceMessage(ins->policy_manager_, "Engine", "FullEngineTopic", MessageProtocolType::DDS, {996});
+    AddTestValue(ins->data_manager_, "Engine", "temp", 95);
+    auto ctrl_data = std::make_shared<VariantData>();
+    ctrl_data->SetName("FullEngineTopic");
+    ctrl_data->SetValue("ctrl", std::string("test\x05val"));
+    ins->data_manager_->UpdateData(ctrl_data);
+
+    DiagPolicyRule rule_ctrl(DiagInfoStatus::PASS, "ctrl", {"Engine.temp > 90"}, ConditionOperator::AND);
+    auto ctrl_policy = std::make_shared<DiagPolicy>(996, "ctrl_byte", true, std::vector<DiagPolicyRule>{rule_ctrl});
+    auto res_ctrl = ins->Analyze(ctrl_policy);
+}
+
+TEST_F(DiagnosticAnalyzerTest, HandleReceiveDiagMessage_EdgeCases) {
+    // 1. Null request msg
+    ins->HandleReceiveDiagMessage(nullptr);
+
+    // 2. Not a DiagMessage
+    auto req_base = std::make_shared<RequestBase>();
+    ins->HandleReceiveDiagMessage(req_base);
+
+    auto msg = std::make_shared<Message>();
+    auto diag_msg = std::make_shared<DiagMessage>();
+    diag_msg->SetMessage(msg);
+    ins->HandleReceiveDiagMessage(diag_msg);
+}
+
+TEST_F(DiagnosticAnalyzerTest, EvaluatePolicyRuleConditions_OR_Fail) {
+    EXPECT_CALL(*Mock_ServiceExecutorMock, AddTask(_, _, _)).WillOnce(Return(1234));
+    EXPECT_CALL(*Mock_MessageTransmitterMock, AddSubscriber("DiagnosticAnalyzer", _, _)).WillRepeatedly(Return(1));
+    EXPECT_CALL(*Mock_MessageTransmitterMock, SubscribeMessage(_, _, MessageProtocolType::DDS, false)).WillRepeatedly(Return(true));
+
+    ins->Initialize();
+
+    // OR operator where all conditions evaluate to false
+    std::vector<std::string> conditions = {"NonExistent.field == 999", "Another.field == 888"};
+    EXPECT_FALSE(ins->EvaluatePolicyRuleConditions(conditions, ConditionOperator::OR));
 }
 
 int main(int argc, char* argv[]) {

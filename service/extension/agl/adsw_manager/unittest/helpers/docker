@@ -75,15 +75,45 @@ if [ "$1" = "start" ]; then
   exit 0
 fi
 
-# docker stop <name>
+# docker image inspect <ref> — image_<ref 의 / : 를 _ 로> 파일이 있으면 있는 이미지
+image_file() { echo "$STATE_DIR/image_$(echo "$1" | tr '/:' '__')"; }
+if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
+  if [ -f "$(image_file "$3")" ]; then echo "[]"; exit 0; fi
+  echo "Error: No such image: $3" 1>&2
+  exit 1
+fi
+
+# docker pull <ref> / docker tag <src> <dst>
+if [ "$1" = "pull" ]; then
+  if should_fail pull; then exit 1; fi
+  : > "$(image_file "$2")"
+  exit 0
+fi
+if [ "$1" = "tag" ]; then
+  : > "$(image_file "$3")"
+  exit 0
+fi
+
+# docker rm -f <name>
+if [ "$1" = "rm" ]; then
+  [ "$2" = "-f" ] && shift
+  rm -f "$(exists_file "$2")" "$(running_file "$2")"
+  exit 0
+fi
+
+# docker stop [-t N] <name>
 if [ "$1" = "stop" ]; then
   name="$2"
+  [ "$2" = "-t" ] && name="$4"
   if should_fail stop; then exit 1; fi
   if [ ! -f "$(exists_file "$name")" ]; then
     echo "Error: No such container: $name" 1>&2
     exit 1
   fi
   rm -f "$(running_file "$name")"
+  if [ -f "$STATE_DIR/rm_$name" ]; then
+    rm -f "$(exists_file "$name")" "$STATE_DIR/rm_$name"
+  fi
   echo "$name"
   exit 0
 fi
@@ -112,6 +142,8 @@ if [ "$1" = "run" ]; then
 
   : > "$(exists_file "$name")"
   : > "$(running_file "$name")"
+  # --rm 이면 stop 때 컨테이너도 사라진다 (실제 docker 와 같게)
+  for arg in "$@"; do [ "$arg" = "--rm" ] && : > "$STATE_DIR/rm_$name"; done
   echo "stubcontainerid-$name"
   exit 0
 fi

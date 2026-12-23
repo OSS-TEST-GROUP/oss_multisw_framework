@@ -1,0 +1,17 @@
+#ifndef __autoware_vehicle_msgs__msg__VelocityReport__idl__
+#define __autoware_vehicle_msgs__msg__VelocityReport__idl__
+
+#include "std_msgs/msg/Header.idl"
+
+module autoware_vehicle_msgs {
+  module msg {
+    struct VelocityReport {
+      std_msgs::msg::Header header;
+      float longitudinal_velocity;
+      float lateral_velocity;
+      float heading_rate;
+    };
+  };
+};
+
+#endif

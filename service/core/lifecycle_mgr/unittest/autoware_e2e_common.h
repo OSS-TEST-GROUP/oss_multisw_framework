@@ -23,12 +23,17 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <string>
 #include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
+
+#include <fastdds/dds/core/status/PublicationMatchedStatus.hpp>
+#include <fastdds/dds/publisher/DataWriter.hpp>
 
 // ── Image selector ──────────────────────────────────────────────────────────
 //
@@ -96,6 +101,31 @@ inline std::string MmfBuildLdPath() {
     return ld;
 }
 
+// Runtime env every forked lifecycle_mgr / adsw_manager child needs. Call it in
+// the child (after fork, before execl).
+//
+// MMF_LOG_LEVEL=debug: the tests grep DEBUG lines in the child logs, but the
+//   logger default became INFO in #318 (2026-09). Without this, every log
+//   assertion fails even when the behaviour is correct.
+// ROS_DISTRO=humble (only when unset): adsw_manager picks its execution path
+//   from /opt/ros/humble/setup.bash or ROS_DISTRO. The CI builder image has no
+//   ROS install, so it would fall back to "Native" and run the node in the
+//   runner instead of `docker exec` into the mock container.
+// MMF_DDS_DOMAIN_ID=<ROS_DOMAIN_ID>: since 5f091a0 (DDS/ROS2 plane split)
+//   lifecycle_mgr / adsw_manager pass an explicit domain to create_participant
+//   (MMF_DDS_DOMAIN_ID > DDS_DOMAIN_ID > 0), which overrides the <domainId> the
+//   per-run XML profile injects. Without this both children silently ran on
+//   domain 0 — the production stack's domain — while the test's own publishers
+//   (Stop / OTA ctrl requests) sat on domain N and never matched. Callers set
+//   ROS_DOMAIN_ID to the per-run domain first; mirror it to the DDS plane.
+inline void E2EApplyChildRuntimeEnv() {
+    setenv("MMF_LOG_LEVEL", "debug", 1);
+    setenv("ROS_DISTRO", "humble", 0);
+    if (const char* d = std::getenv("ROS_DOMAIN_ID")) {
+        setenv("MMF_DDS_DOMAIN_ID", d, 1);
+    }
+}
+
 // ── Per-run DDS domain isolation ────────────────────────────────────────────
 //
 // E2EDomainId() returns a unique-per-process DDS domain in [1,200].
@@ -118,6 +148,28 @@ inline int E2EDomainId() {
     // Stable within one process; different for each test binary invocation.
     static int domain = 1 + (static_cast<int>(getpid()) % 200);
     return domain;
+}
+
+// Block until `writer` has matched at least one reader, or timeout_sec passes.
+// The ctrl requests (Stop / SetServiceMode) are sent exactly once with volatile
+// durability, so a sample written before discovery completes is silently lost.
+// A fixed 2-3s "discovery" sleep was not enough on a loaded CI host
+// (IntegrationTest #57: Stop TC003 "Node was not stopped"); wait for the
+// actual match instead.
+inline bool E2EWaitWriterMatched(eprosima::fastdds::dds::DataWriter* writer,
+                                 int timeout_sec) {
+    if (writer == nullptr) return false;
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeout_sec);
+    while (std::chrono::steady_clock::now() < deadline) {
+        eprosima::fastdds::dds::PublicationMatchedStatus status;
+        if (writer->get_publication_matched_status(status) ==
+                eprosima::fastdds::dds::RETCODE_OK &&
+            status.current_count > 0) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    return false;
 }
 
 // Read the canonical Fast DDS profile and inject <domainId>N</domainId>,

@@ -1,0 +1,20 @@
+#ifndef __autoware_control_msgs__msg__Longitudinal__idl__
+#define __autoware_control_msgs__msg__Longitudinal__idl__
+
+#include "builtin_interfaces/msg/Time.idl"
+
+module autoware_control_msgs {
+  module msg {
+    struct Longitudinal {
+      builtin_interfaces::msg::Time stamp;
+      builtin_interfaces::msg::Time control_time;
+      float velocity;
+      float acceleration;
+      float jerk;
+      boolean is_defined_acceleration;
+      boolean is_defined_jerk;
+    };
+  };
+};
+
+#endif

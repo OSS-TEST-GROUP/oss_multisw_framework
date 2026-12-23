@@ -849,21 +849,21 @@ docs/
 <div class="table-wrap"><table><thead><tr><th>§16 제안</th><th>현재 as-built</th><th>상태</th></tr></thead><tbody>
 <tr><td><code>tools/sils/topology_compiler/</code></td><td><code>tools/sils/topology_compiler/</code></td><td>✅ 일치</td></tr>
 <tr><td><code>tools/sils/run_coordinator/</code></td><td><code>tools/sils/run_coordinator/</code>(domain_lease.py) + <code>service/sils/run_coordinator/</code>(run_phase1.sh, test_fleet.sh)</td><td>⚠️ 두 곳에 분산</td></tr>
-<tr><td><code>service/sils/vecu/{kernel,tick_inbox,ports,adapters,behaviors,scenarios}/</code></td><td>전부 <strong>flat</strong> <code>service/sils/vecu/src/*.hpp</code> — ports=<code>clock_source.hpp</code>·<code>behavior.hpp</code>, behaviors=<code>vehicle_behavior.hpp</code>·<code>vehicle_fmu_behavior.hpp</code>, tick_inbox=<code>tick_inbox.hpp</code>, scenarios=<code>scenario.hpp</code></td><td>⚠️ 구조만 다름(내용 존재)</td></tr>
+<tr><td><code>service/sils/vecu/{kernel,tick_inbox,ports,adapters,behaviors,scenarios}/</code></td><td><strong>flat</strong> <code>service/sils/vecu/src/*.hpp</code> + <strong>단일 vECU 통합(2026-11)</strong>: <code>vehicle_interface_core.hpp</code>, <code>autoware_fastdds_port.hpp</code>, <code>backends/*_backend.hpp</code></td><td>⚠️ 구조 통합·발전</td></tr>
 <tr><td><code>service/sils/vecu/descriptors/</code></td><td><code>service/sils/vecu/descriptors/</code></td><td>✅ 일치</td></tr>
-<tr><td><code>service/sils/clock_master/</code></td><td><code>service/sils/vecu/src/sils_clock_master.cc</code> (vecu 하위 실행 타깃 <code>sils_clock_master</code>)</td><td>⚠️ 위치 다름</td></tr>
+<tr><td><code>service/sils/clock_master/</code></td><td><code>service/sils/vecu/src/sils_clock_master.cc</code> <em>(기본 빌드에서 <code>SILS_BUILD_LEGACY_TOOLS=OFF</code>)</em></td><td>⚠️ 옵션 분리</td></tr>
 <tr><td><code>service/sils/relay_gateway/</code></td><td>없음</td><td>❌ 미구현(선택 기능)</td></tr>
-<tr><td><code>service/sils/external_integration/{bridge_supervisor,contract_adapter}/</code></td><td>없음</td><td>❌ 미구현(= 실 브리지, deferred)</td></tr>
+<tr><td><code>service/sils/external_integration/{bridge_supervisor,contract_adapter}/</code></td><td>별도 프로세스 대신 <code>vehicle_interface</code> 내부 <code>AutowareFastDdsAdapter</code> + <code>IPlantBackend</code> 로 내장 통합</td><td>✅ vECU 내장 통합</td></tr>
 <tr><td><code>config/sils/{contracts,qos,topologies}</code></td><td>+ <code>channelmap</code>·<code>fmu</code>·<code>parity</code>·<code>regression</code>·<code>trace-schema</code></td><td>➕ 확장</td></tr>
-<tr><td><code>idl/dds/sils/{Tick,RunControl,VecuReport,ScenarioControl}.idl</code></td><td><code>TickControl.idl</code> + <code>EgoState.idl</code>·<code>VehicleControl.idl</code>·<code>ControlTarget.idl</code></td><td>⚠️ 이름·구성 다름</td></tr>
-<tr><td><code>docker/compose/docker-compose-sils.yaml</code></td><td>없음</td><td>❌ 미생성</td></tr>
+<tr><td><code>idl/dds/sils/{Tick,RunControl,VecuReport,ScenarioControl}.idl</code></td><td><code>TickControl.idl</code> + <code>EgoState.idl</code>·<code>VehicleControl.idl</code> <em>(<code>ControlTarget.idl</code> 은 FastDDS 직결로 제거)</em></td><td>⚠️ 이름·구성 변경</td></tr>
+<tr><td><code>docker/compose/docker-compose-sils.yaml</code></td><td>없음 <em>(대신 <code>Dockerfile.rel --target runtime-mmf-sils-vecu</code> 단독 이미지 제공)</em></td><td>⚠️ 단독 이미지</td></tr>
 <tr><td>(§16에 없음)</td><td><code>tools/sils/conformance/</code>(validate·evaluate·gate·compare_golden·parity·to_junit·import_openscenario), <code>tools/sils/{contracts,fmu,ci}/</code></td><td>➕ 문서 이후 추가</td></tr>
 </tbody></table></div>
 <p><strong>차이의 원인 3종:</strong></p>
 <ol>
-<li><strong>Earned-abstraction (구조)</strong> — vecu는 6개 폴더로 미리 분리하지 않고 <code>src/</code> 평면을 유지한다. 제안된 조각들(ports/behaviors/tick_inbox/scenarios)은 폴더가 아니라 <strong>헤더 파일</strong>로 존재하며 기능은 모두 구현되어 있다.</li>
-<li><strong>문서 이후 진화 (추가)</strong> — conformance kit, 버스결합 정규 IDL(<code>EgoState</code>/<code>VehicleControl</code>/<code>ControlTarget</code>), fmu·parity·regression·channelmap 설정은 §16 작성 이후 도입.</li>
-<li><strong>미구현 (기능 부재)</strong> — 실제로 빠진 것은 <code>relay_gateway</code>, <code>external_integration</code>(실 브리지, 보류), compose 생성물뿐이다. 별도 <code>RunControl</code>/<code>VecuReport</code>/<code>ScenarioControl.idl</code>은 만들지 않았고, tick 제어는 <code>TickControl.idl</code>로 통합, vECU 리포트는 별도 IDL 대신 <strong>JSONL trace</strong>(§trace-schema)로 처리한다.</li>
+<li><strong>Earned-abstraction (구조)</strong> — vecu는 6개 폴더로 미리 분리하지 않고 <code>src/</code> 평면을 유지한다. 제안된 조각들(ports/behaviors/tick_inbox/scenarios)은 폴더가 아니라 <strong>헤더 파일</strong>로 존재한다.</li>
+<li><strong>문서 이후 진화 (추가 및 2026-11 단일 vECU 통합)</strong> — conformance kit, 정규 IDL(<code>EgoState</code>/<code>VehicleControl</code>), fmu·parity·regression·channelmap 설정 도입 이후, Autoware/MORAI/CARLA 직결 <code>vehicle_interface</code> 단일 바이너리로 수렴하고(<code>ControlTarget.idl</code> 및 외부 브리지 폐지), <code>oss-mmf-sils-vecu</code> 단독 도커 이미지로 MMF와 분리 패키징되었다.</li>
+<li><strong>미구현 (기능 부재)</strong> — 실제로 빠진 것은 <code>relay_gateway</code>와 자동 생성 <code>docker-compose-sils.yaml</code>뿐이다. 별도 <code>RunControl</code>/<code>VecuReport</code>/<code>ScenarioControl.idl</code>은 만들지 않았고, tick 제어는 <code>TickControl.idl</code>로 통합, vECU 리포트는 별도 IDL 대신 <strong>JSONL trace</strong>(§trace-schema)로 처리한다.</li>
 </ol>
 <hr>
 <h2 class="sec" id="s17">17. 단계별 구현 계획</h2>
@@ -964,6 +964,12 @@ docs/
 </ol>
 <hr>
 <h2 class="sec" id="s20">20. 변경 이력</h2>
+<h3>단일 vehicle_interface 통합 및 단독 패키징 분리 (2026-11-16)</h3>
+<ul>
+<li>분산 프로브/외부 브리지(<code>aw_*_bridge</code>, <code>ControlTarget.idl</code>) 및 다중 서브 ECU 예제를 <strong><code>vehicle_interface</code> 단일 바이너리</strong>(<code>AutowareFastDdsAdapter</code> + <code>VehicleInterfaceCore</code> + 4종 <code>IPlantBackend</code>)로 통합</li>
+<li>기본 <code>--build-sils</code> 빌드는 <code>vehicle_interface</code> 단일 바이너리만 생성(<code>SILS_BUILD_LEGACY_TOOLS=OFF</code>, <code>SILS_BUILD_LEGACY_EXAMPLES=OFF</code>)</li>
+<li><code>Dockerfile.rel</code>의 <code>runtime-mmf-sils-vecu</code> 단독 이미지(<code>--sils-vecu-only</code>)를 MMF 코어(<code>runtime-mmf-core</code>)와 분리</li>
+</ul>
 <h3>v3 vECU 계층 경계 보강 (2026-07-15)</h3>
 <ul>
 <li>vECU 내부를 ASW/Behavior, Virtual BSW, V-HAL, SiLS Host Adapter의 4개 논리 계층으로 명시</li>
@@ -1003,5 +1009,5 @@ docs/
 
 <footer>SiLS 가상 ECU(vECU) 아키텍처 설계 v3 · Generated from sils-virtual-ecu-architecture-v3.md</footer>
 </main></div>
-<div id="sils-doc-stamp" style="max-width:1100px;margin:2rem auto 1.5rem;padding:.75rem 1rem;border-left:3px solid #f0a800;background:rgba(240,168,0,.08);font:13px/1.6 system-ui,-apple-system,sans-serif;color:inherit;opacity:.9"><strong>이 HTML 은 손으로 만든 시각 요약이며 생성 스크립트가 없다 — 정본은 짝이 되는 <code>.md</code> 다.</strong> 내용이 충돌하면 <code>.md</code> 를 믿을 것. 기준 commit: <code>3c61230</code> · 정합성 점검 2026-08-04.</div>
+<div id="sils-doc-stamp" style="max-width:1100px;margin:2rem auto 1.5rem;padding:.75rem 1rem;border-left:3px solid #f0a800;background:rgba(240,168,0,.08);font:13px/1.6 system-ui,-apple-system,sans-serif;color:inherit;opacity:.9"><strong>이 HTML 은 손으로 만든 시각 요약이며 생성 스크립트가 없다 — 정본은 짝이 되는 <code>.md</code> 다.</strong> §16.1/§20 단일 <code>vehicle_interface</code> 통합 및 Docker 분리 반영 · 최종 점검 2026-11-16.</div>
 </body></html>

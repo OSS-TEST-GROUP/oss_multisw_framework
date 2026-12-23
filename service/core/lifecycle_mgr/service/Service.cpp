@@ -64,6 +64,11 @@ void Service::SetServiceState(ServiceState state){
     if (service_state_ != state){
         service_state_last_ = service_state_;
         service_state_ = state;
+        // Back to RUNNING by any path → a pending operator stop no longer
+        // applies; crash recovery must work again from here on.
+        if (state == ServiceState::RUNNING) {
+            stop_requested_.store(false);
+        }
         LOG_DEBUG("Service " << name_ << " state changed " << 
             Helper::StateStr(service_state_last_) << " --> " << Helper::StateStr(service_state_));
     }

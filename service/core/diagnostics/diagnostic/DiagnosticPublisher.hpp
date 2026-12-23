@@ -16,7 +16,7 @@ class DiagnosticPublisher {
         std::shared_ptr<DiagInfoRegistry> diag_info_registry);
     virtual ~DiagnosticPublisher();
 
-    bool Initialize();
+    virtual bool Initialize();
 
     void PublishUpdatedInfo();
 

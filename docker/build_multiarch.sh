@@ -22,13 +22,19 @@
 #
 # Usage:
 #   BUILD_TYPE=Release ./docker/build_multiarch.sh
+#   MMF_TARGETS=ext-ros2 ./docker/build_multiarch.sh     # 바뀐 이미지만 (기본: core ext-ros2 ext-agl)
 #
 # ⚠️ 선행 조건 — 이 스크립트는 **컴파일하지 않는다.** `output/<arch>/${BUILD_TYPE}/…` 에 이미
 #    있는 바이너리를 이미지에 복사할 뿐이다. 그래서 먼저 소스를 빌드해야 한다:
 #
-#      ./build.sh --release                                  # x86_64 (core+extension)
-#      ./build.sh --release --aarch64 --set-extension-platform=ROS2
-#      ./build.sh --release --aarch64 --set-extension-platform=AGL
+#      ./build.sh --release                                         # x86_64  core + ROS2 확장
+#      ./build.sh --release --set-extension-platform=AGL            # x86_64  AGL 확장
+#      ./build.sh --release --aarch64 --set-extension-platform=ROS2 # aarch64 core + ROS2 확장
+#      ./build.sh --release --aarch64 --set-extension-platform=AGL  # aarch64 AGL 확장
+#
+#    ❗ x86_64 기본 빌드(`./build.sh --release`)는 AGL 확장을 만들지 않는다. 두 번째 줄을 빼면
+#      `output/x86_64/Release/extension/agl` 이 옛 산출물로 남아 아래 신선도 가드에서 멈춘다
+#      (2026-12-18 실측: 08-13 산출물이 남아 있었다).
 #
 #    ❗ `build.sh` 의 기본 모드는 **Debug** 다(`--release` 를 빼면 Debug 로 나간다). 반면 이
 #      스크립트와 Dockerfile 의 기본값은 **Release** 다. 두 기본값이 어긋나므로, `--release`
@@ -84,7 +90,15 @@ OCI_LABELS=(
 # Maps Docker auto-fill arch (amd64/arm64) → SUT kernel-arch stage suffix.
 declare -A ARCH_MAP=( [amd64]=x86_64 [arm64]=aarch64 )
 ARCHS=(amd64 arm64)
-TARGETS=(core ext-ros2 ext-agl)
+# 바뀐 이미지만 다시 만들 때 MMF_TARGETS 로 고른다 (예: MMF_TARGETS=ext-ros2). 안 바뀐 이미지를 다시 만들면
+# :latest 다이제스트만 바뀌어 보드가 같은 내용을 다시 받는다.
+read -ra TARGETS <<< "${MMF_TARGETS:-core ext-ros2 ext-agl}"
+for tgt in "${TARGETS[@]}"; do
+  case "$tgt" in core|ext-ros2|ext-agl|sils-vecu) ;; *) echo "ERROR: 알 수 없는 MMF_TARGETS 항목: $tgt" >&2; exit 1 ;; esac
+done
+if [ "${INCLUDE_SILS_VECU:-0}" = "1" ]; then
+  TARGETS+=(sils-vecu)
+fi
 
 # ── 산출물 가드 (BUILD_TYPE ↔ output/ 정합) ─────────────────────────────────
 # 실패 모드가 "조용히 잘못된 이미지" 라서 빌드 전에 막는다.
@@ -94,13 +108,14 @@ TARGETS=(core ext-ros2 ext-agl)
 #             x86_64/Release 가 3주 전에 멈춘 상태로 남아 있었다(2026-08-11 확인).
 # 검사만 하고 컴파일은 하지 않는다(이 스크립트의 책임 분리). 의도적으로 옛 산출물을 쓰려면
 # ALLOW_STALE_OUTPUT=1 로 신선도 검사만 경고로 낮춘다.
-declare -A TARGET_SUBPATH=( [core]=core [ext-ros2]=extension/ros2 [ext-agl]=extension/agl )
+declare -A TARGET_SUBPATH=( [core]=core [ext-ros2]=extension/ros2 [ext-agl]=extension/agl [sils-vecu]=core )
 # 신선도 기준은 **HEAD 가 아니라 그 타겟의 소스를 마지막으로 바꾼 커밋**이다. HEAD 로 비교하면
 # 문서·스크립트만 고친 커밋에도 정상 산출물이 stale 로 잡혀(오탐) 가드가 무력화된다.
 declare -A TARGET_SRC=(
   [core]="service/core idl CMakeLists.txt"
   [ext-ros2]="service/extension/ros2 idl CMakeLists.txt"
   [ext-agl]="service/extension/agl idl CMakeLists.txt"
+  [sils-vecu]="service/sils idl CMakeLists.txt"
 )
 guard_errors=0
 
@@ -109,21 +124,26 @@ for arch in "${ARCHS[@]}"; do
   for tgt in "${TARGETS[@]}"; do
     bin_dir="output/${kernel_arch}/${BUILD_TYPE}/${TARGET_SUBPATH[$tgt]}/bin"
 
-    if [ ! -d "${bin_dir}" ]; then
-      echo "ERROR: 산출물 없음 — ${bin_dir}" >&2
+    if [ ! -d "${bin_dir}" ] || { [ "${tgt}" = "sils-vecu" ] && [ ! -x "${bin_dir}/vehicle_interface" ]; }; then
+      echo "ERROR: 산출물 없음 — ${bin_dir}$([ "${tgt}" = "sils-vecu" ] && echo '/vehicle_interface')" >&2
       echo "       BUILD_TYPE=${BUILD_TYPE} 로 먼저 소스를 빌드하세요:" >&2
       case "${tgt}" in
-        core)     echo "         ./build.sh --release${arch:+$([ "$arch" = arm64 ] && echo ' --aarch64')}" >&2 ;;
-        ext-ros2) echo "         ./build.sh --release$([ "$arch" = arm64 ] && echo ' --aarch64') --set-extension-platform=ROS2" >&2 ;;
-        ext-agl)  echo "         ./build.sh --release$([ "$arch" = arm64 ] && echo ' --aarch64') --set-extension-platform=AGL" >&2 ;;
+        core)      echo "         ./build.sh --release${arch:+$([ "$arch" = arm64 ] && echo ' --aarch64')}" >&2 ;;
+        ext-ros2)  echo "         ./build.sh --release$([ "$arch" = arm64 ] && echo ' --aarch64') --set-extension-platform=ROS2" >&2 ;;
+        ext-agl)   echo "         ./build.sh --release$([ "$arch" = arm64 ] && echo ' --aarch64') --set-extension-platform=AGL" >&2 ;;
+        sils-vecu) echo "         ./build.sh --release --build-sils$([ "$arch" = arm64 ] && echo ' --aarch64')" >&2 ;;
       esac
       guard_errors=$((guard_errors+1))
       continue
     fi
 
     # 산출물 최신 mtime vs 그 타겟 소스의 마지막 커밋 시각.
-    newest_epoch="$(find "${bin_dir}" -type f -printf '%T@\n' 2>/dev/null \
-                    | sort -rn | head -1 | cut -d. -f1)"
+    if [ "${tgt}" = "sils-vecu" ]; then
+      newest_epoch="$(stat -c '%Y' "${bin_dir}/vehicle_interface" 2>/dev/null || echo 0)"
+    else
+      newest_epoch="$(find "${bin_dir}" -type f -printf '%T@\n' 2>/dev/null \
+                      | sort -rn | head -1 | cut -d. -f1)"
+    fi
     newest_epoch="${newest_epoch:-0}"
     # shellcheck disable=SC2086  # 경로 목록을 의도적으로 단어 분리
     src_epoch="$(git log -1 --format=%ct -- ${TARGET_SRC[$tgt]} 2>/dev/null || echo 0)"
