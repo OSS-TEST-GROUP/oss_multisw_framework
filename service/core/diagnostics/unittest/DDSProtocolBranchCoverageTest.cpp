@@ -1758,6 +1758,502 @@ TEST_F(DDSProtocolBranchCoverageTest, on_data_available_TC013_multiple_messages)
     ins->Finalize();
 }
 
+// Test DeserializeMessage and read_values_from_dynamic_data across all primitive & sequence types
+TEST_F(DDSProtocolBranchCoverageTest, DeserializeMessage_FullDataTypeTest) {
+    EXPECT_TRUE(ins->Initialize());
+    auto topic_info = ins->create_topic_information_from_dynamic_idl("/FullDataTypeTestTopic", "DataTypeTestComplex1");
+    ASSERT_NE(nullptr, topic_info);
+    
+    DynamicData::_ref_type dds_data = DynamicDataFactory::get_instance()->create_data(topic_info->remote_type);
+    ASSERT_NE(nullptr, dds_data);
+
+    // Populate scalar values in dds_data
+    dds_data->set_boolean_value(dds_data->get_member_id_by_name("b_val"), true);
+    dds_data->set_uint8_value(dds_data->get_member_id_by_name("o_val"), 10);
+    dds_data->set_int16_value(dds_data->get_member_id_by_name("s_val"), -20);
+    dds_data->set_uint16_value(dds_data->get_member_id_by_name("us_val"), 20);
+    dds_data->set_int32_value(dds_data->get_member_id_by_name("l_val"), -300);
+    dds_data->set_uint32_value(dds_data->get_member_id_by_name("ul_val"), 300);
+    dds_data->set_int64_value(dds_data->get_member_id_by_name("ll_val"), -4000LL);
+    dds_data->set_uint64_value(dds_data->get_member_id_by_name("ull_val"), 4000ULL);
+    dds_data->set_float32_value(dds_data->get_member_id_by_name("f_val"), 1.23f);
+    dds_data->set_float64_value(dds_data->get_member_id_by_name("d_val"), 4.56);
+    dds_data->set_char8_value(dds_data->get_member_id_by_name("c_val"), 'A');
+    dds_data->set_string_value(dds_data->get_member_id_by_name("str_val"), "Hello DDS");
+
+    // Populate sequences
+    std::vector<bool> seq_b = {true, false};
+    dds_data->set_boolean_values(dds_data->get_member_id_by_name("seq_b"), seq_b);
+    std::vector<uint8_t> seq_o = {1, 2, 3};
+    dds_data->set_uint8_values(dds_data->get_member_id_by_name("seq_o"), seq_o);
+    std::vector<int16_t> seq_s = {-10, 20};
+    dds_data->set_int16_values(dds_data->get_member_id_by_name("seq_s"), seq_s);
+    std::vector<uint16_t> seq_us = {10, 20};
+    dds_data->set_uint16_values(dds_data->get_member_id_by_name("seq_us"), seq_us);
+    std::vector<int32_t> seq_l = {-100, 200};
+    dds_data->set_int32_values(dds_data->get_member_id_by_name("seq_l"), seq_l);
+    std::vector<uint32_t> seq_ul = {100, 200};
+    dds_data->set_uint32_values(dds_data->get_member_id_by_name("seq_ul"), seq_ul);
+    std::vector<int64_t> seq_ll = {-1000, 2000};
+    dds_data->set_int64_values(dds_data->get_member_id_by_name("seq_ll"), seq_ll);
+    std::vector<uint64_t> seq_ull = {1000, 2000};
+    dds_data->set_uint64_values(dds_data->get_member_id_by_name("seq_ull"), seq_ull);
+    std::vector<float> seq_f = {1.1f, 2.2f};
+    dds_data->set_float32_values(dds_data->get_member_id_by_name("seq_f"), seq_f);
+    std::vector<double> seq_d = {3.3, 4.4};
+    dds_data->set_float64_values(dds_data->get_member_id_by_name("seq_d"), seq_d);
+    std::vector<char> seq_c = {'x', 'y'};
+    dds_data->set_char8_values(dds_data->get_member_id_by_name("seq_c"), seq_c);
+    std::vector<std::string> seq_str = {"str1", "str2"};
+    dds_data->set_string_values(dds_data->get_member_id_by_name("seq_str"), seq_str);
+
+    auto variant_data = std::make_shared<VariantData>();
+    EXPECT_TRUE(ins->DeserializeMessage(dds_data, variant_data));
+
+    ins->Finalize();
+}
+
+TEST_F(DDSProtocolBranchCoverageTest, read_values_from_dynamic_data_DirectCall) {
+    EXPECT_TRUE(ins->Initialize());
+    auto topic_info = ins->create_topic_information_from_dynamic_idl("/FullDataTypeTestTopic2", "DataTypeTestComplex1");
+    ASSERT_NE(nullptr, topic_info);
+    DynamicData::_ref_type dds_data = DynamicDataFactory::get_instance()->create_data(topic_info->remote_type);
+    ASSERT_NE(nullptr, dds_data);
+
+    DynamicTypeMembersByName members;
+    dds_data->type()->get_all_members_by_name(members);
+    auto variant_data = std::make_shared<VariantData>();
+
+    for (auto& iter : members) {
+        auto member = iter.second;
+        ins->read_values_from_dynamic_data(dds_data, member, TK_BOOLEAN, variant_data);
+        ins->read_values_from_dynamic_data(dds_data, member, TK_CHAR8, variant_data);
+        ins->read_values_from_dynamic_data(dds_data, member, TK_CHAR16, variant_data);
+        ins->read_values_from_dynamic_data(dds_data, member, TK_BYTE, variant_data);
+        ins->read_values_from_dynamic_data(dds_data, member, TK_UINT8, variant_data);
+        ins->read_values_from_dynamic_data(dds_data, member, TK_INT8, variant_data);
+        ins->read_values_from_dynamic_data(dds_data, member, TK_INT16, variant_data);
+        ins->read_values_from_dynamic_data(dds_data, member, TK_UINT16, variant_data);
+        ins->read_values_from_dynamic_data(dds_data, member, TK_INT32, variant_data);
+        ins->read_values_from_dynamic_data(dds_data, member, TK_UINT32, variant_data);
+        ins->read_values_from_dynamic_data(dds_data, member, TK_INT64, variant_data);
+        ins->read_values_from_dynamic_data(dds_data, member, TK_UINT64, variant_data);
+        ins->read_values_from_dynamic_data(dds_data, member, TK_FLOAT32, variant_data);
+        ins->read_values_from_dynamic_data(dds_data, member, TK_FLOAT64, variant_data);
+        ins->read_values_from_dynamic_data(dds_data, member, TK_STRING8, variant_data);
+        ins->read_values_from_dynamic_data(dds_data, member, TK_STRING16, variant_data);
+        ins->read_values_from_dynamic_data(dds_data, member, TK_ARRAY, variant_data);
+        ins->read_values_from_dynamic_data(dds_data, member, TK_STRUCTURE, variant_data);
+        ins->read_values_from_dynamic_data(dds_data, member, TK_NONE, variant_data); // trigger default branch
+    }
+    ins->Finalize();
+}
+
+TEST_F(DDSProtocolBranchCoverageTest, SerializeMessage_AllTypes_Coverage) {
+    EXPECT_TRUE(ins->Initialize());
+    auto topic_info = ins->create_topic_information_from_dynamic_idl("test_all_types", "DataTypeTestComplex1");
+    ASSERT_NE(nullptr, topic_info);
+    DynamicData::_ref_type dds_data = DynamicDataFactory::get_instance()->create_data(topic_info->remote_type);
+
+    auto var_data = std::make_shared<VariantData>();
+    var_data->SetName("test_all_types");
+    var_data->SetValue("c_val", 'a');
+    var_data->SetValue("wc_val", L'b');
+    var_data->SetValue("i8_val", (int8_t)-8);
+    var_data->SetValue("s_val", (int16_t)-16);
+    var_data->SetValue("l_val", (int32_t)-32);
+    var_data->SetValue("ll_val", (int64_t)-64);
+    var_data->SetValue("o_val", (uint8_t)8);
+    var_data->SetValue("us_val", (uint16_t)16);
+    var_data->SetValue("ul_val", (uint32_t)32);
+    var_data->SetValue("ull_val", (uint64_t)64);
+    var_data->SetValue("f_val", 1.5f);
+    var_data->SetValue("d_val", 2.5);
+    var_data->SetValue("str_val", std::string("hello"));
+    var_data->SetValue("wstr_val", std::wstring(L"world"));
+
+    var_data->SetValue("seq_c", std::vector<char>{'x', 'y'});
+    var_data->SetValue("seq_wc", std::vector<wchar_t>{L'x', L'y'});
+    var_data->SetValue("seq_i8", std::vector<int8_t>{-1, 2});
+    var_data->SetValue("seq_s", std::vector<int16_t>{-10, 20});
+    var_data->SetValue("seq_l", std::vector<int32_t>{-100, 200});
+    var_data->SetValue("seq_ll", std::vector<int64_t>{-1000, 2000});
+    var_data->SetValue("seq_o", std::vector<uint8_t>{1, 2});
+    var_data->SetValue("seq_us", std::vector<uint16_t>{10, 20});
+    var_data->SetValue("seq_ul", std::vector<uint32_t>{100, 200});
+    var_data->SetValue("seq_ull", std::vector<uint64_t>{1000, 2000});
+    var_data->SetValue("seq_f", std::vector<float>{1.1f, 2.2f});
+    var_data->SetValue("seq_d", std::vector<double>{3.3, 4.4});
+    var_data->SetValue("seq_b", std::vector<bool>{true, false});
+    var_data->SetValue("seq_str", std::vector<std::string>{"s1", "s2"});
+    var_data->SetValue("seq_wstr", std::vector<std::wstring>{L"w1", L"w2"});
+
+    // bool is not in SerializeMessage if-else chain -> triggers unsupported branch (360)
+    var_data->SetValue("unsupported", true);
+
+    EXPECT_TRUE(ins->SerializeMessage(dds_data, var_data));
+    ins->Finalize();
+}
+
+TEST_F(DDSProtocolBranchCoverageTest, PublishMessage_RemoteTypeNull_Coverage) {
+    EXPECT_TRUE(ins->Initialize());
+    auto topic_info = std::make_shared<TopicInformation>();
+    topic_info->topic_name = "test_null_remote";
+    topic_info->topic_type = "test_type";
+    topic_info->remote_type = nullptr;
+    topic_info->type_support = std::make_shared<TypeSupport>(nullptr);
+    topic_info->writer = (eprosima::fastdds::dds::DataWriter*)0x12345678; // bypass writer creation
+    ins->discovered_topic_["test_null_remote"] = topic_info;
+
+    auto var_data = std::make_shared<VariantData>();
+    auto msg = std::make_shared<Message>("test_null_remote", MessageProtocolType::DDS, "test_type", var_data);
+    EXPECT_FALSE(ins->PublishMessage(msg));
+    topic_info->writer = nullptr; // prevent double delete or cleanup issues
+    ins->Finalize();
+}
+
+TEST_F(DDSProtocolBranchCoverageTest, PublishMessage_RosCachedTopic_Coverage) {
+    EXPECT_TRUE(ins->Initialize());
+    auto topic_info = std::make_shared<TopicInformation>();
+    topic_info->topic_name = "rt/test_ros_cached";
+    topic_info->topic_type = "DataTypeTestSimple";
+    topic_info->type_support = nullptr;
+    ins->discovered_topic_["rt/test_ros_cached"] = topic_info;
+
+    auto var_data = std::make_shared<VariantData>();
+    auto msg = std::make_shared<Message>("rt/test_ros_cached", MessageProtocolType::DDS, "DataTypeTestSimple", var_data);
+    ins->PublishMessage(msg);
+    ins->Finalize();
+}
+
+TEST_F(DDSProtocolBranchCoverageTest, register_type_object_from_discovery_EdgeCases_Coverage) {
+    EXPECT_TRUE(ins->Initialize());
+    auto topic_info = std::make_shared<TopicInformation>();
+    EXPECT_FALSE(ins->register_type_object_from_discovery(topic_info));
+    ins->Finalize();
+}
+
+TEST_F(DDSProtocolBranchCoverageTest, PublishMessage_DdsCachedTopic_Coverage) {
+    EXPECT_TRUE(ins->Initialize());
+    // Regular DDS message handling with matching type support in dynamic IDL
+    auto topic_info = std::make_shared<TopicInformation>();
+    topic_info->topic_name = "test_dds_cached_found";
+    topic_info->topic_type = "DataTypeTestComplex1";
+    topic_info->type_support = nullptr;
+    ins->discovered_topic_["test_dds_cached_found"] = topic_info;
+
+    auto var_data = std::make_shared<VariantData>();
+    auto msg = std::make_shared<Message>("test_dds_cached_found", MessageProtocolType::DDS, "DataTypeTestComplex1", var_data);
+    ins->PublishMessage(msg);
+
+    // Regular DDS message handling with unknown type support (triggers line 212-214)
+    auto topic_info_unknown = std::make_shared<TopicInformation>();
+    topic_info_unknown->topic_name = "test_dds_cached_unknown";
+    topic_info_unknown->topic_type = "NonExistentIdlType";
+    topic_info_unknown->type_support = nullptr;
+    ins->discovered_topic_["test_dds_cached_unknown"] = topic_info_unknown;
+
+    auto msg_unknown = std::make_shared<Message>("test_dds_cached_unknown", MessageProtocolType::DDS, "NonExistentIdlType", var_data);
+    EXPECT_FALSE(ins->PublishMessage(msg_unknown));
+
+    ins->Finalize();
+}
+
+TEST_F(DDSProtocolBranchCoverageTest, Subscribe_Unsubscribe_Coverage) {
+    EXPECT_TRUE(ins->Initialize());
+    auto topic_info = ins->create_topic_information_from_dynamic_idl("/TestSubTopic", "DataTypeTestComplex1");
+    ASSERT_NE(nullptr, topic_info);
+    ins->discovered_topic_["/TestSubTopic"] = topic_info;
+
+    // Subscribe when topic already discovered -> triggers register_type_object and create_datareader
+    EXPECT_TRUE(ins->SubscribeMessage("/TestSubTopic"));
+
+    // Unsubscribe when topic was subscribed and discovered and reader exists -> triggers delete_datareader
+    EXPECT_TRUE(ins->UnsubscribeMessage("/TestSubTopic"));
+
+    // Unsubscribe when topic not subscribed -> returns false
+    EXPECT_FALSE(ins->UnsubscribeMessage("/NeverSubscribedTopic"));
+
+    ins->Finalize();
+}
+
+TEST_F(DDSProtocolBranchCoverageTest, DeserializeMessage_Nested_And_Array_Coverage) {
+    EXPECT_TRUE(ins->Initialize());
+
+    DynamicTypeBuilderFactory::_ref_type factory = DynamicTypeBuilderFactory::get_instance();
+
+    // 1. Build inner struct
+    TypeDescriptor::_ref_type inner_desc = traits<TypeDescriptor>::make_shared();
+    inner_desc->kind(TK_STRUCTURE);
+    inner_desc->name("InnerStructCoverage");
+    DynamicTypeBuilder::_ref_type inner_builder = factory->create_type(inner_desc);
+
+    MemberDescriptor::_ref_type inner_mem = traits<MemberDescriptor>::make_shared();
+    inner_mem->name("inner_val");
+    inner_mem->type(factory->get_primitive_type(TK_INT32));
+    inner_builder->add_member(inner_mem);
+    DynamicType::_ref_type inner_type = inner_builder->build();
+
+    // 2. Build outer struct containing nested struct and fixed array
+    TypeDescriptor::_ref_type outer_desc = traits<TypeDescriptor>::make_shared();
+    outer_desc->kind(TK_STRUCTURE);
+    outer_desc->name("OuterStructCoverage");
+    DynamicTypeBuilder::_ref_type outer_builder = factory->create_type(outer_desc);
+
+    MemberDescriptor::_ref_type nested_mem = traits<MemberDescriptor>::make_shared();
+    nested_mem->name("child_struct");
+    nested_mem->type(inner_type);
+    outer_builder->add_member(nested_mem);
+
+    BoundSeq bounds = {3};
+    DynamicTypeBuilder::_ref_type array_builder = factory->create_array_type(factory->get_primitive_type(TK_INT32), bounds);
+    MemberDescriptor::_ref_type array_mem = traits<MemberDescriptor>::make_shared();
+    array_mem->name("child_array");
+    array_mem->type(array_builder->build());
+    outer_builder->add_member(array_mem);
+
+    DynamicType::_ref_type outer_type = outer_builder->build();
+    ASSERT_NE(nullptr, outer_type);
+
+    DynamicData::_ref_type dds_data = DynamicDataFactory::get_instance()->create_data(outer_type);
+    ASSERT_NE(nullptr, dds_data);
+
+    auto variant_data = std::make_shared<VariantData>();
+    // This executes TK_STRUCTURE (line 484-493) and TK_ARRAY (line 495-500)
+    EXPECT_TRUE(ins->DeserializeMessage(dds_data, variant_data));
+
+    ins->Finalize();
+}
+
+TEST_F(DDSProtocolBranchCoverageTest, Duplicate_Registration_Coverage) {
+    EXPECT_TRUE(ins->Initialize());
+
+    // 1. Duplicate register_type_object_from_dynamic_idl -> RETCODE_PRECONDITION_NOT_MET (line 774-778)
+    auto topic_info = ins->create_topic_information_from_dynamic_idl("/DupTest1", "DataTypeTestComplex1");
+    if (topic_info) {
+        ins->register_type_object_from_dynamic_idl(topic_info);
+        // Second call triggers line 775: Type already registered
+        ins->register_type_object_from_dynamic_idl(topic_info);
+    }
+
+    // 2. Duplicate create_topic_information_from_dynamic_idl (3-arg ROS overload) -> RETCODE_PRECONDITION_NOT_MET (line 936-940)
+    auto ros_info1 = ins->create_topic_information_from_dynamic_idl("rt/dup_ros1", "DataTypeTestComplex1", "data_type_test::dds_::DataTypeTestComplex1_");
+    auto ros_info2 = ins->create_topic_information_from_dynamic_idl("rt/dup_ros2", "DataTypeTestComplex1", "data_type_test::dds_::DataTypeTestComplex1_");
+
+    // 3. Duplicate load_dds_dynamic_idl -> participant_->register_type fails (line 521-525)
+    const char* idl_path = std::getenv("DIAG_IDL_PATH");
+    if (idl_path) {
+        ins->load_dds_dynamic_idl(idl_path);
+    }
+
+    ins->Finalize();
+}
+
+TEST_F(DDSProtocolBranchCoverageTest, SubscribeMessage_FailureBranches_Coverage) {
+    EXPECT_TRUE(ins->Initialize());
+
+    // Discovered topic with fake/unregistered type
+    auto fake_info = std::make_shared<TopicInformation>();
+    fake_info->topic_name = "/FakeFailTopic";
+    fake_info->topic_type = "CompletelyFakeNonExistentType";
+    fake_info->remote_type = nullptr;
+    fake_info->type_support = nullptr;
+    ins->discovered_topic_["/FakeFailTopic"] = fake_info;
+
+    // Triggers:
+    // line 282-284: Failed to register a type object
+    // line 285-287: Failed to create a datareader (and line 791-795: Failed to create topic)
+    ins->SubscribeMessage("/FakeFailTopic");
+
+    ins->Finalize();
+}
+
+TEST_F(DDSProtocolBranchCoverageTest, create_datawriter_FailureBranches_Coverage) {
+    EXPECT_TRUE(ins->Initialize());
+
+    // Unregistered type causes create_topic to fail
+    auto fake_writer_info = std::make_shared<TopicInformation>();
+    fake_writer_info->topic_name = "/FakeWriterTopic";
+    fake_writer_info->topic_type = "NonExistentWriterType";
+    ins->create_datawriter(fake_writer_info);
+
+    ins->Finalize();
+}
+
+TEST_F(DDSProtocolBranchCoverageTest, DeserializeMessage_SequenceOfStruct_Coverage) {
+    EXPECT_TRUE(ins->Initialize());
+
+    DynamicTypeBuilderFactory::_ref_type factory = DynamicTypeBuilderFactory::get_instance();
+
+    // 1. Inner struct type
+    TypeDescriptor::_ref_type inner_desc = traits<TypeDescriptor>::make_shared();
+    inner_desc->kind(TK_STRUCTURE);
+    inner_desc->name("InnerSeqStruct");
+    DynamicTypeBuilder::_ref_type inner_builder = factory->create_type(inner_desc);
+    MemberDescriptor::_ref_type inner_mem = traits<MemberDescriptor>::make_shared();
+    inner_mem->name("f1");
+    inner_mem->type(factory->get_primitive_type(TK_INT32));
+    inner_builder->add_member(inner_mem);
+    DynamicType::_ref_type inner_type = inner_builder->build();
+
+    // 2. Outer struct containing sequence of struct (triggers line 470-478)
+    TypeDescriptor::_ref_type outer_desc = traits<TypeDescriptor>::make_shared();
+    outer_desc->kind(TK_STRUCTURE);
+    outer_desc->name("OuterSeqStructCoverage");
+    DynamicTypeBuilder::_ref_type outer_builder = factory->create_type(outer_desc);
+
+    DynamicTypeBuilder::_ref_type seq_struct_builder = factory->create_sequence_type(inner_type, 5);
+    MemberDescriptor::_ref_type seq_mem = traits<MemberDescriptor>::make_shared();
+    seq_mem->name("seq_of_struct");
+    seq_mem->type(seq_struct_builder->build());
+    outer_builder->add_member(seq_mem);
+
+    DynamicType::_ref_type outer_type = outer_builder->build();
+    ASSERT_NE(nullptr, outer_type);
+
+    DynamicData::_ref_type dds_data = DynamicDataFactory::get_instance()->create_data(outer_type);
+    ASSERT_NE(nullptr, dds_data);
+
+    auto var_data = std::make_shared<VariantData>();
+    EXPECT_TRUE(ins->DeserializeMessage(dds_data, var_data));
+
+    ins->Finalize();
+}
+
+TEST_F(DDSProtocolBranchCoverageTest, on_subscription_matched_CountChange_Branches) {
+    EXPECT_TRUE(ins->Initialize());
+
+    SubscriptionMatchedStatus status;
+    status.current_count_change = -1;
+    ins->on_subscription_matched(nullptr, status);
+
+    status.current_count_change = 0; // triggers else branch with LOG_ERROR
+    ins->on_subscription_matched(nullptr, status);
+
+    status.current_count_change = 2; // also triggers else branch
+    ins->on_subscription_matched(nullptr, status);
+
+    ins->Finalize();
+}
+
+TEST_F(DDSProtocolBranchCoverageTest, on_data_writer_discovery_FailureBranches) {
+    EXPECT_TRUE(ins->Initialize());
+
+    // Pre-subscribe to topic so need_to_subscribe becomes true
+    ins->subscribed_topic_.insert("/DiscoverySubTopic");
+
+    eprosima::fastdds::dds::PublicationBuiltinTopicData pub_data;
+    pub_data.topic_name = "/DiscoverySubTopic";
+    pub_data.type_name = "NonExistentDiscoveryType";
+
+    bool should_be_ignored = false;
+    // Triggers line 636-638: Failed to register a type object
+    ins->on_data_writer_discovery(nullptr, eprosima::fastdds::rtps::WriterDiscoveryStatus::DISCOVERED_WRITER, pub_data, should_be_ignored);
+
+    ins->Finalize();
+}
+
+TEST_F(DDSProtocolBranchCoverageTest, TypeRegistration_Coverage) {
+    EXPECT_TRUE(ins->Initialize());
+
+    // 1. register_type with empty string -> triggers line 753-755 (not found in dynamic IDL)
+    auto topic_info = ins->create_topic_information_from_dynamic_idl("/EmptyTypeTopic", "DataTypeTestComplex1");
+    if (topic_info) {
+        topic_info->topic_type = "";
+        EXPECT_FALSE(ins->register_type_object_from_dynamic_idl(topic_info));
+    }
+
+    // 2. create_topic_information_from_dynamic_idl ROS overload with non-existent converted_type -> triggers line 919-921
+    auto ros_fail = ins->create_topic_information_from_dynamic_idl("rt/fail_ros", "NonExistentType", "orig_type");
+    EXPECT_EQ(nullptr, ros_fail);
+
+    // 3. create_topic_information_from_dynamic_idl ROS overload with empty original_type -> successfully registers
+    auto ros_info = ins->create_topic_information_from_dynamic_idl("rt/empty_ros", "DataTypeTestComplex1", "");
+    EXPECT_NE(nullptr, ros_info);
+
+    ins->Finalize();
+}
+
+TEST_F(DDSProtocolBranchCoverageTest, PublishMessage_NullRemoteType_Branches) {
+    EXPECT_TRUE(ins->Initialize());
+
+    auto topic_info = std::make_shared<TopicInformation>();
+    topic_info->topic_name = "/NullRemoteTypeTopic";
+    topic_info->topic_type = "NonExistentType";
+    topic_info->remote_type = nullptr;
+    topic_info->type_support = nullptr;
+
+    {
+        std::lock_guard<std::mutex> lock(ins->topic_handling_mutex_);
+        ins->discovered_topic_["/NullRemoteTypeTopic"] = topic_info;
+    }
+
+    auto variant = std::make_shared<VariantData>();
+    auto msg = std::make_shared<Message>("/NullRemoteTypeTopic", MessageProtocolType::DDS, "NonExistentType", variant);
+    EXPECT_FALSE(ins->PublishMessage(msg));
+
+    ins->Finalize();
+}
+
+TEST_F(DDSProtocolBranchCoverageTest, PublishMessage_RosTopic_NullTypeSupport_Branches) {
+    EXPECT_TRUE(ins->Initialize());
+
+    auto topic_info = std::make_shared<TopicInformation>();
+    topic_info->topic_name = "rt/RosCachedTopic";
+    topic_info->topic_type = "DataTypeTestSimple";
+    topic_info->type_support = nullptr;
+    topic_info->remote_type = nullptr;
+
+    {
+        std::lock_guard<std::mutex> lock(ins->topic_handling_mutex_);
+        ins->discovered_topic_["rt/RosCachedTopic"] = topic_info;
+    }
+
+    auto variant = std::make_shared<VariantData>();
+    auto msg = std::make_shared<Message>("rt/RosCachedTopic", MessageProtocolType::DDS, "DataTypeTestSimple", variant);
+    ins->PublishMessage(msg);
+
+    ins->Finalize();
+}
+
+TEST_F(DDSProtocolBranchCoverageTest, SubscribeMessage_InvalidDiscovered_Branches) {
+    EXPECT_TRUE(ins->Initialize());
+
+    auto topic_info = std::make_shared<TopicInformation>();
+    topic_info->topic_name = "/InvalidDiscoveredTopic";
+    topic_info->topic_type = "NonExistentType";
+
+    {
+        std::lock_guard<std::mutex> lock(ins->topic_handling_mutex_);
+        ins->discovered_topic_["/InvalidDiscoveredTopic"] = topic_info;
+    }
+
+    EXPECT_TRUE(ins->SubscribeMessage("/InvalidDiscoveredTopic"));
+
+    ins->Finalize();
+}
+
+TEST_F(DDSProtocolBranchCoverageTest, SubscribeMessage_DiscoveredUnknownType_SkipsCreateDataReader) {
+    EXPECT_TRUE(ins->Initialize());
+
+    auto topic_info = std::make_shared<TopicInformation>();
+    topic_info->topic_name = "/DiscoveredUnknownTypeTopic";
+    topic_info->topic_type = "CompletelyUnknownTypeABC999";
+    topic_info->reader = nullptr;
+    topic_info->type_support = nullptr;
+
+    {
+        std::lock_guard<std::mutex> lock(ins->topic_handling_mutex_);
+        ins->discovered_topic_["/DiscoveredUnknownTypeTopic"] = topic_info;
+    }
+
+    EXPECT_TRUE(ins->SubscribeMessage("/DiscoveredUnknownTypeTopic"));
+    EXPECT_EQ(1u, ins->subscribed_topic_.count("/DiscoveredUnknownTypeTopic"));
+    EXPECT_EQ(nullptr, ins->discovered_topic_["/DiscoveredUnknownTypeTopic"]->reader);
+
+    ins->Finalize();
+}
+
 // ==================== End of Coverage Improvement Tests ====================
 
 int main(int argc, char* argv[]) {

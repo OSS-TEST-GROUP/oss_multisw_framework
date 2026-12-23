@@ -36,7 +36,7 @@ bool DiagnosticPublisher::Initialize() {
 void DiagnosticPublisher::PublishUpdatedInfo() {}
 
 void DiagnosticPublisher::HandleDiagInfoMessage(std::shared_ptr<RequestBase> request_msg) {
-    static std::map<std::string, std::function<void(std::shared_ptr<VariantData>, const std::string&)>> handler_map = {
+    const std::map<std::string, std::function<void(std::shared_ptr<VariantData>, const std::string&)>> handler_map = {
         {"mmf/diagnosticmgr/DiagnosticInfoRequest", std::bind(&DiagnosticPublisher::HandleRequestGetDiagInfo, this, _1, _2)},
         {"mmf/diagnosticmgr/DiagnosticInfoListRequest", std::bind(&DiagnosticPublisher::HandleRequestGetDiagInfoList, this, _1, _2)},
         // ROS message handlers with "rt/" prefix

@@ -52,6 +52,7 @@ using ::testing::AtLeast;
 // the phantom guard is kept permissive here so the test's own injected samples
 // are never dropped (real prefix-pinning is covered by L3 integration).
 #include "manager/LifecycleFactory.hpp"
+#include "service/ServiceRegistry.hpp"
 namespace lifecycle_manager {
 LifecycleFactory::LifecycleFactory() {}
 // ~LifecycleFactory() 정의는 제거했다. 프로덕션 헤더가 `= default` 로 바뀌어
@@ -67,6 +68,16 @@ bool LifecycleFactory::IsKnownAdswPublisher(
         const eprosima::fastdds::dds::InstanceHandle_t&) {
     return true;
 }
+// UpdateServiceListEndPoint::on_subscription_matched 가 owner 추적을 위해
+// GetRegistry() 를 부른다. 이 테스트는 owner 추적을 보지 않으므로 nullptr 를
+// 돌려 조기 반환시킨다 (owner 추적은 ServiceRegistryUpdateTest·
+// ConcreteEndpointIntegrationTest 가 담당). 아래 두 메서드는 그 경로에서
+// 참조만 되고 호출되지 않지만, 링크하려면 정의가 있어야 한다.
+std::shared_ptr<ServiceRegistry> LifecycleFactory::GetRegistry() {
+    return nullptr;
+}
+void ServiceRegistry::OwnerAppeared(const std::string&) {}
+void ServiceRegistry::MarkOwnerGone(const std::string&) {}
 } // namespace lifecycle_manager
 
 /**
@@ -131,7 +142,7 @@ public:
         response_endpoint_ = std::make_unique<UpdateServiceListEndPoint>(
             MessageType::UPDATE_SERVICE_LIST_RESPONSE,
             "mmf/lifecyclemgr/UpdateServiceListResponse",
-            [this](auto* msg) { OnResponseReceived(msg); });
+            [this](auto* msg, const std::string& /*owner*/) { OnResponseReceived(msg); });
 
         if (!response_endpoint_->Initialize(participant_, nullptr, subscriber_)) {
             return false;
@@ -515,7 +526,7 @@ TEST_F(LifecycleAdswIntegrationTest, Handshake_SuccessWithin3Seconds) {
     auto lcm_request_endpoint = std::make_unique<UpdateServiceListEndPoint>(
         MessageType::UPDATE_SERVICE_LIST_REQUEST,
         "mmf/lifecyclemgr/UpdateServiceListRequest",
-        [&lcm_response_endpoint](UpdateServiceListRequest* req) {
+        [&lcm_response_endpoint](UpdateServiceListRequest* req, const std::string& /*owner*/) {
             // When request is received, send response
             UpdateServiceListResponse response;
             response.ret_code(ReturnCode::SUCCESS);
@@ -583,7 +594,7 @@ TEST_F(LifecycleAdswIntegrationTest, Response_ContainsSuccessCode) {
     auto lcm_request_endpoint = std::make_unique<UpdateServiceListEndPoint>(
         MessageType::UPDATE_SERVICE_LIST_REQUEST,
         "mmf/lifecyclemgr/UpdateServiceListRequest",
-        [&lcm_response_endpoint](UpdateServiceListRequest* req) {
+        [&lcm_response_endpoint](UpdateServiceListRequest* req, const std::string& /*owner*/) {
             UpdateServiceListResponse response;
             response.ret_code(ReturnCode::SUCCESS);
             lcm_response_endpoint->Write(&response);
@@ -648,7 +659,7 @@ TEST_F(LifecycleAdswIntegrationTest, StateTransition_InitStartedRunning) {
     auto lcm_request_endpoint = std::make_unique<UpdateServiceListEndPoint>(
         MessageType::UPDATE_SERVICE_LIST_REQUEST,
         "mmf/lifecyclemgr/UpdateServiceListRequest",
-        [&lcm_response_endpoint](UpdateServiceListRequest* req) {
+        [&lcm_response_endpoint](UpdateServiceListRequest* req, const std::string& /*owner*/) {
             UpdateServiceListResponse response;
             response.ret_code(ReturnCode::SUCCESS);
             lcm_response_endpoint->Write(&response);
@@ -707,7 +718,7 @@ TEST_F(LifecycleAdswIntegrationTest, StartService_HandshakeSuccess) {
     StartServiceRequest req;
     req.service_list().push_back("autoware");
     req.is_group(false);
-    req.mw_type(MwType::ROS2);
+    req.mw_type(lifecyclemgr::MwType::ROS2);
     EXPECT_TRUE(lcm_request_ep->Write(&req));
 
     // Wait for simulator to receive request and send response
@@ -743,7 +754,7 @@ TEST_F(LifecycleAdswIntegrationTest, StartService_ServiceNameCorrect) {
     StartServiceRequest req;
     req.service_list().push_back("autoware");
     req.is_group(false);
-    req.mw_type(MwType::ROS2);
+    req.mw_type(lifecyclemgr::MwType::ROS2);
     EXPECT_TRUE(lcm_request_ep->Write(&req));
 
     ASSERT_TRUE(start_service_sim_->WaitForRequestReceived(3000))
@@ -769,7 +780,7 @@ TEST_F(LifecycleAdswIntegrationTest, StartService_IsGroupFlag) {
     StartServiceRequest req;
     req.service_list().push_back("autoware");
     req.is_group(false);
-    req.mw_type(MwType::ROS2);
+    req.mw_type(lifecyclemgr::MwType::ROS2);
     EXPECT_TRUE(lcm_request_ep->Write(&req));
 
     ASSERT_TRUE(start_service_sim_->WaitForRequestReceived(3000));
@@ -811,7 +822,7 @@ TEST_F(LifecycleAdswIntegrationTest, StartService_ResponseCodeSuccess) {
     StartServiceRequest req;
     req.service_list().push_back("autoware");
     req.is_group(false);
-    req.mw_type(MwType::ROS2);
+    req.mw_type(lifecyclemgr::MwType::ROS2);
     EXPECT_TRUE(lcm_request_ep->Write(&req));
 
     std::unique_lock<std::mutex> lk(resp_mutex);
@@ -860,7 +871,7 @@ TEST_F(LifecycleAdswIntegrationTest, StartService_TimeoutWithoutSimulator) {
     StartServiceRequest req;
     req.service_list().push_back("autoware");
     req.is_group(false);
-    req.mw_type(MwType::ROS2);
+    req.mw_type(lifecyclemgr::MwType::ROS2);
     EXPECT_TRUE(lcm_request_ep->Write(&req));
 
     std::unique_lock<std::mutex> lk(resp_mutex);

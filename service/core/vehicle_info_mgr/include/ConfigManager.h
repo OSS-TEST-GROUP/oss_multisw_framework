@@ -21,7 +21,9 @@ struct MqttConfig {
 };
 
 struct WebSocketConfig {
-    int port = 6443;
+    // 6443 은 Kubernetes(k3s) API 서버 표준 포트라 k3s 보드에서 충돌한다 — HTTPS(7443) 옆 7444 를 쓴다.
+    // 실제 값은 config/forest/server.json 의 Websocket.Primary.PortNum 이 정한다(같은 값 유지).
+    int port = 7444;
     std::string certPath;
     std::string keyPath;
 };

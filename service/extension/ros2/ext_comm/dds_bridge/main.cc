@@ -62,7 +62,7 @@ int main(int argc, char** argv) {
     const std::string heartbeat_idl = "ota_mgr/OtamDiagnosticServiceMsg.idl";
     bool ok = true;
 
-    // ── otaactor_service: 6 request/response pairs (12 topics) ─────────────
+    // ── otaactor_service: 7 request/response pairs (14 topics) ─────────────
     const std::string ap = "/mmf/otamanager/otaactor_service/";
     ok &= add("GetAppList",                   actor_idl, ap + "GetAppList",                   /*ros→raw*/true);
     ok &= add("GetAppListResponse",           actor_idl, ap + "GetAppListResponse",           /*raw→ros*/false);
@@ -78,6 +78,12 @@ int main(int argc, char** argv) {
     // (oss-agent3 client-list-persist round).
     ok &= add("DeleteOtaClientRegistration",         actor_idl, ap + "DeleteOtaClientRegistration",         /*ros→raw*/true);
     ok &= add("DeleteOtaClientRegistrationResponse", actor_idl, ap + "DeleteOtaClientRegistrationResponse", /*raw→ros*/false);
+    // OTA(ArgoCD) endpoint/token injection from the launcher Settings. This
+    // bridge pair was missing when the feature landed, so the HMI published
+    // into rosbridge and nothing ever reached the Manager — the request
+    // simply timed out (보드 실측 2026-10-22).
+    ok &= add("SetOtaServerConfig",         actor_idl, ap + "SetOtaServerConfig",         /*ros→raw*/true);
+    ok &= add("SetOtaServerConfigResponse", actor_idl, ap + "SetOtaServerConfigResponse", /*raw→ros*/false);
 
     // ── otaclient_service: registration + manager broadcasts (4 topics) ────
     const std::string cp = "/mmf/otamanager/otaclient_service/";

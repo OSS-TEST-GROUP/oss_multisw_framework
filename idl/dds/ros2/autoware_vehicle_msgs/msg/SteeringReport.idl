@@ -1,0 +1,15 @@
+#ifndef __autoware_vehicle_msgs__msg__SteeringReport__idl__
+#define __autoware_vehicle_msgs__msg__SteeringReport__idl__
+
+#include "builtin_interfaces/msg/Time.idl"
+
+module autoware_vehicle_msgs {
+  module msg {
+    struct SteeringReport {
+      builtin_interfaces::msg::Time stamp;
+      float steering_tire_angle;
+    };
+  };
+};
+
+#endif

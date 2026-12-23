@@ -22,6 +22,9 @@ public:
     MOCK_METHOD(uint64_t, GetServiceNumInGroup, (std::string), ());
     MOCK_METHOD(uint64_t, GetGroupNum, (), ());
     MOCK_METHOD(bool, UpdateServiceList, (UpdateServiceListRequest*), ());
+    MOCK_METHOD(bool, UpdateServiceListFrom, (UpdateServiceListRequest*, const std::string&), ());
+    MOCK_METHOD(void, MarkOwnerGone, (const std::string&), ());
+    MOCK_METHOD(void, OwnerAppeared, (const std::string&), ());
     MOCK_METHOD(void, AddGroup, (std::string), ());
     MOCK_METHOD(void, RemoveGroup, (std::string), ());
     MOCK_METHOD(bool, IsGroup, (std::string), ());
@@ -82,6 +85,23 @@ uint64_t ServiceRegistry::GetGroupNum() {
 }
 bool ServiceRegistry::UpdateServiceList(UpdateServiceListRequest* update) {
     return Mock_ServiceRegistry->UpdateServiceList(update);
+}
+
+bool ServiceRegistry::UpdateServiceListFrom(UpdateServiceListRequest* update,
+                                            const std::string& owner) {
+    return Mock_ServiceRegistry->UpdateServiceListFrom(update, owner);
+}
+
+void ServiceRegistry::MarkOwnerGone(const std::string& owner) {
+    if (Mock_ServiceRegistry) {
+        Mock_ServiceRegistry->MarkOwnerGone(owner);
+    }
+}
+
+void ServiceRegistry::OwnerAppeared(const std::string& owner) {
+    if (Mock_ServiceRegistry) {
+        Mock_ServiceRegistry->OwnerAppeared(owner);
+    }
 }
 void ServiceRegistry::AddGroup(const std::string& name) {
     Mock_ServiceRegistry->AddGroup(name);

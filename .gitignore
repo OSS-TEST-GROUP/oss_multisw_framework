@@ -3,6 +3,8 @@
 .build_debug
 .build_release
 build
+build_*/
+build_sils/
 output
 *.cmake
 CMakeFiles

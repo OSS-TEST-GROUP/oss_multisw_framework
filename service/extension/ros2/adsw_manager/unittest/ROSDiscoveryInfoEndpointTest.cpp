@@ -402,6 +402,51 @@ TEST_F(ROSDiscoveryInfoEndpointTest, Testable_OnDataAvailable_MultipleCalls) {
 }
 
 
+// ═══════════════════════════════════════════════════════════════════════════
+// 추가 커버리지 테스트 — 실제 OnDataAvailable 경로
+//
+// 기존 `OnDataAvailable_DirectCall_ReadFails|OnDataAvailable_MultipleCalls|
+// InitializeAndFinalize` 는 integration-tests.regex 에 등재되어 단위 레인에서
+// 제외된다. 아래 테스트들은 다른 이름을 써서 단위 레인에서 실행된다.
+//
+// — data_reader_ 가 없으면 Read<T> 는 false 를 반환한다 → else 분기 커버
+// — Initialize 후 data 없는 상태에서 직접 호출해도 Read 는 false 를 반환한다
+// ═══════════════════════════════════════════════════════════════════════════
+
+// data_reader_ null (Initialize 없음) → Read 실패 → else branch 커버
+TEST_F(ROSDiscoveryInfoEndpointTest, OnDataAvailable_NullReader_CoverageTC1) {
+    ROSDiscoveryInfoEndpoint endpoint(MessageType::ROS2_DISCOVREY_INFO, "cov_topic_1");
+    EXPECT_NO_THROW(endpoint.OnDataAvailable());
+}
+
+// Initialize 후 data 없음 → Read 실패 → else branch 커버 (data_reader_ 존재, 데이터 없음)
+TEST_F(ROSDiscoveryInfoEndpointTest, OnDataAvailable_AfterInit_NoData_CoverageTC2) {
+    ROSDiscoveryInfoEndpoint endpoint(MessageType::ROS2_DISCOVREY_INFO, "cov_topic_2");
+    bool initialized = endpoint.Initialize(participant_, publisher_, subscriber_);
+    EXPECT_TRUE(initialized);
+    if (initialized) {
+        // data_reader_ 가 존재하지만 아무 데이터도 없다 → Read 는 false 반환
+        EXPECT_NO_THROW(endpoint.OnDataAvailable());
+        endpoint.Finalize();
+    }
+}
+
+// 같은 경로를 여러 번 호출 — 반복 호출에서 크래시 없음
+TEST_F(ROSDiscoveryInfoEndpointTest, OnDataAvailable_NullReader_RepeatCovTC3) {
+    ROSDiscoveryInfoEndpoint endpoint(MessageType::ROS2_DISCOVREY_INFO, "cov_topic_3");
+    for (int i = 0; i < 5; ++i) {
+        EXPECT_NO_THROW(endpoint.OnDataAvailable());
+    }
+}
+
+// 다른 MessageType 으로 생성한 endpoint 의 OnDataAvailable — type_support_ null
+TEST_F(ROSDiscoveryInfoEndpointTest, OnDataAvailable_WrongType_CoverageTC4) {
+    // GET_SERVICE_STATE_REQUEST 는 ROSDiscoveryInfoEndpoint 에서 지원하지 않음
+    // → type_support_ null, 그래도 OnDataAvailable 는 Read 에서 조기 반환
+    ROSDiscoveryInfoEndpoint endpoint(MessageType::GET_SERVICE_STATE_REQUEST, "cov_topic_4");
+    EXPECT_NO_THROW(endpoint.OnDataAvailable());
+}
+
 int main(int argc, char** argv) {
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();

@@ -21,9 +21,10 @@
 <a href="#s13">13. 참고 자료</a>
 </nav>
 <main>
-<div class="meta"><span class="badge">Architecture Review</span><span class="badge">SiLS × MORAI</span><span class="badge">2026-07-14</span></div>
+<div class="meta"><span class="badge">Architecture Review</span><span class="badge">SiLS × MORAI</span><span class="badge">초안 2026-07-14</span><span class="badge">현행화 2026-11-16</span></div>
 <h1>SiLS–MORAI Simulator 연동 아키텍처 검토</h1>
 <blockquote>대상: <code>oss_multisw_framework</code> SiLS와 MORAI 차량 시뮬레이터 연동<br>범위: 차량 제어/상태, 센서, 시간 동기화, 시나리오 자동화, 네트워크, 시험·운영</blockquote>
+<div class="decision" style="margin-bottom:16px"><strong>2026-11-16 현행화 — 차량 제어/상태(P0) 통합 완료:</strong> 본 검토 초안의 <code>MoraiContractAdapter</code> 및 별도 브리지 프로세스 구상은 현재 <strong>단일 <code>vehicle_interface</code> vECU 바이너리</strong> 내장 아키텍처로 통합 구현되었습니다. <code>SILS_BACKEND=morai</code> 설정 시 내장 <code>MoraiBackend</code>(<code>morai_backend.hpp</code>)가 MORAI의 <code>rt/ctrl_cmd</code> · <code>rt/lamps</code> · <code>rt/Ego_topic</code> 과 FastDDS로 직접 통신하며 단위 변환(<code>deg↔rad</code>, <code>km/h↔m/s</code>)과 안전 제어(200ms 워치독, 조향/가감속 클램프, 기어 인터록)를 수행합니다. 아래 §3.5(센서 포맷 갭)·§5(시간 동기화)·§11(공급사 확인 질문)·§12(리스크 게이트)는 전체 시뮬레이터·센서 통합 기준선으로 유효합니다.</div>
 
 <h2 id="s1">1. 검토 결론</h2>
 <div class="decision"><strong>MORAI를 외부 Plant/Sensor Simulator로 두고 검증 중인 한양대 UDP–ROS2 Bridge를 재사용한다.</strong> SiLS는 Bridge를 외부 runtime component로 관리하며, K-Autoware 표준 타입이 누락된 endpoint에만 선택적 Contract Adapter를 둔다. 최초 구현은 <code>WallClock + live</code> 폐루프로 제한한다.</div>
@@ -279,5 +280,5 @@ freshness  endpoint별 source/receive timestamp
 <blockquote>외부 인터페이스 지원은 MORAI 제품 버전과 라이선스에 따라 달라질 수 있으므로 설치 대상 환경에서 다시 검증해야 한다.</blockquote>
 <footer>SiLS–MORAI Simulator Integration Architecture Review · 2026-07-14</footer>
 </main></div>
-<div id="sils-doc-stamp" style="max-width:1100px;margin:2rem auto 1.5rem;padding:.75rem 1rem;border-left:3px solid #f0a800;background:rgba(240,168,0,.08);font:13px/1.6 system-ui,-apple-system,sans-serif;color:inherit;opacity:.9"><strong>이 HTML 은 손으로 만든 시각 요약이며 생성 스크립트가 없다 — 정본은 짝이 되는 <code>.md</code> 다.</strong> 내용이 충돌하면 <code>.md</code> 를 믿을 것. 기준 commit: <code>3c61230</code> · 정합성 점검 2026-08-04.</div>
+<div id="sils-doc-stamp" style="max-width:1100px;margin:2rem auto 1.5rem;padding:.75rem 1rem;border-left:3px solid #f0a800;background:rgba(240,168,0,.08);font:13px/1.6 system-ui,-apple-system,sans-serif;color:inherit;opacity:.9"><strong>이 HTML 은 손으로 만든 시각 요약이며 생성 스크립트가 없다 — 정본은 짝이 되는 <code>.md</code> 다.</strong> 2026-11-16 <code>vehicle_interface</code> 내장 <code>MoraiBackend</code> 통합 현행화 반영.</div>
 </body></html>

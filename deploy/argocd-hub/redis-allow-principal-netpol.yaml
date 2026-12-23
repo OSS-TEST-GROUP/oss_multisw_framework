@@ -1,0 +1,22 @@
+# Argo CD 의 argocd-redis-network-policy 는 server·repo-server·controller 만 redis(6379)에 들인다.
+# principal 의 redis proxy 가 hub redis 를 쓰려면 principal 도 들어가야 한다.
+# upstream(argo-cd/principal)은 그 netpol 을 직접 고치지만, Argo CD 를 install.yaml 로 다시 올리면
+# 되돌아간다 — NetworkPolicy 는 합집합이므로 별도 정책으로 더한다.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: argocd-redis-allow-agent-principal
+  namespace: argocd
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-redis
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: argocd-agent-principal
+      ports:
+        - protocol: TCP
+          port: 6379

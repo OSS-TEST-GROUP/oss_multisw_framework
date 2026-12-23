@@ -33,6 +33,7 @@ struct TickComplete { string run_id; unsigned long long tick_seq; string partici
 </ul>
 
 <h2>3. 실행 방법</h2>
+<p><em>※ <code>2026-11</code>부터 기본 <code>--build-sils</code>는 <code>vehicle_interface</code> 단일 바이너리만 생성합니다. <code>sils_clock_master</code> 및 lockstep 픽스처가 필요하면 <code>-DSILS_BUILD_LEGACY_TOOLS=ON</code> 옵션으로 빌드하세요.</em></p>
 <pre><code>export VISS_DDS_DOMAIN_ID=0 SILS_RUN_ID=vi SILS_CLOCK_MODE=lockstep
 bin/sils_clock_master --participants 3 --ticks 40 --dt-ms 100 --tick-interval-ms 100 &amp;   # 시간 권위
 bin/vehicle_interface &amp;        # 참가자 = vECU (SILS_CLOCK_MODE=lockstep 이면 자동 참가)
@@ -81,5 +82,5 @@ wait</code></pre>
 
 <footer>근거: sils_clock_master.cc(225L) · clock_source.hpp · TickControl.idl · evaluate.py analyze_lockstep · 관련: sils-understanding §6 · sils-virtual-ecu-architecture-v3 §8</footer>
 </main>
-<div id="sils-doc-stamp" style="max-width:1100px;margin:2rem auto 1.5rem;padding:.75rem 1rem;border-left:3px solid #f0a800;background:rgba(240,168,0,.08);font:13px/1.6 system-ui,-apple-system,sans-serif;color:inherit;opacity:.9"><strong>이 HTML 은 손으로 만든 시각 요약이며 생성 스크립트가 없다 — 정본은 짝이 되는 <code>.md</code> 다.</strong> 내용이 충돌하면 <code>.md</code> 를 믿을 것. 기준 commit: <code>3c61230</code> · 정합성 점검 2026-08-04.</div>
+<div id="sils-doc-stamp" style="max-width:1100px;margin:2rem auto 1.5rem;padding:.75rem 1rem;border-left:3px solid #f0a800;background:rgba(240,168,0,.08);font:13px/1.6 system-ui,-apple-system,sans-serif;color:inherit;opacity:.9"><strong>이 HTML 은 손으로 만든 시각 요약이며 생성 스크립트가 없다 — 정본은 짝이 되는 <code>.md</code> 다.</strong> <code>SILS_BUILD_LEGACY_TOOLS=ON</code> 빌드 플래그 안내 반영 · 최종 점검 2026-11-16.</div>
 </body></html>

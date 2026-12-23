@@ -17,11 +17,23 @@ version: 0.1
 # `docker exec ros2 launch` 를 하지 않는다 (AGL adsw_manager 의 hmi_launcher
 # extra_args 모델과 동일 패턴).
 #
-# 아래는 parted Autoware (인지/판단/제어) 3 역할 — 각 이미지가 자기 역할
-# start_script(/autoware/start_script/adsw-*.sh → sample_adsw_*_run.launch.xml)
-# 를 CMD 로 실행한다. 이미지: ghcr.io/oss-test-group/autoware-partition:adsw-* (2026-07 파티션
-# 샘플). domain 42 로 격리(ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-42})하여
-# MMF(domain 0)와 분리. 맵은 보드의 /home/goasp/autoware_map 를 마운트.
+# 아래는 parted Autoware (인지/판단/제어) 3 역할. 이미지: ghcr.io/oss-test-group/autoware-partition:adsw-*
+# (2026-07 파티션 샘플). domain 42 로 격리(ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-42})하여 MMF(domain 0)와 분리.
+#
+# ── 맵 (2026-10-24, k3s 매니페스트 deploy/k3s/autoware-* 와 같은 규칙) ─────────────
+# 이미지의 start_script(/autoware/start_script/adsw-*.sh)를 쓰지 않고 launch 를 직접 부른다.
+# 그 스크립트는 map_path:=/autoware_map 과 rviz:=true 를 하드코딩해 151 에서 동작하지 않았다:
+#   - 맵 세트들의 *부모*를 마운트하면 그 바로 아래엔 맵 파일이 없다 → projector 로더가 죽고
+#     lanelet2 로더가 vector_map publisher 를 끝내 만들지 않는다(컨테이너는 멀쩡히 떠 있다)
+#   - X 서버가 없는 보드에서 rviz2 가 무한 재시작한다
+# 맵은 두 env 로 고른다 — adsw_manager 의 셸이 확장하므로 run-mmf.sh 가 넘겨준 값을 따른다:
+#   AUTOWARE_MAP_ROOT  맵 세트들의 부모(호스트 경로)   기본 /home/beyhpc/autoware_map
+#   AUTOWARE_MAP_SET   그 아래 맵 세트                 기본 KCity_map_251231
+# 맵 파일이 루트에 바로 있는 옛 배치(67 보드의 /home/goasp/autoware_map 등)는
+# AUTOWARE_MAP_ROOT=/home/goasp/autoware_map AUTOWARE_MAP_SET=. 로 쓴다.
+#
+# ⚠️ k3s 로 autoware 를 띄우는 보드(151)에서 이 docker 항목을 Start 하면 같은 ROS_DOMAIN_ID 에
+#    파티션이 두 벌 뜬다. k3s 보드에서는 이 항목을 쓰지 말 것 (deploy/k3s/README.md §6).
 # recovery: MANUAL — 운영자가 lfc_monitor 에서 start/stop/restart 를 명시적으로
 # 제어 (ALWAYS 면 stop 직후 lifecycle_mgr 가 즉시 재기동해 "정지"가 안 됨).
 specs:
@@ -62,20 +74,25 @@ specs:
           - "--pid=host"
           - "-e"
           - "ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-42}"
-          - "-e"
-          - "DISPLAY=:1"
-          - "-e"
-          - "QT_X11_NO_MITSHM=1"
+          # X11 인자(DISPLAY=:1 / QT_X11_NO_MITSHM / /tmp/.X11-unix)는 뺐다 — 가리킬 X 서버가
+          # 없고(151 실측: Xorg/Xvfb 0개), rviz 는 아래 rviz:=false 로 끈다. 시각화는 별도
+          # rviz2-agl 컨테이너(Wayland/cage)가 맡는다. GL 코드가 있어도 소프트웨어 렌더로 떨어지게:
           - "-e"
           - "LIBGL_ALWAYS_SOFTWARE=1"
           - "-v"
           - "/dev/shm:/dev/shm"
           - "-v"
-          - "/tmp/.X11-unix:/tmp/.X11-unix"
-          - "-v"
-          - "/home/goasp/autoware_map:/autoware_map"
+          - "${AUTOWARE_MAP_ROOT:-/home/beyhpc/autoware_map}:/autoware_map:ro"
         command_args:
-          - "/autoware/start_script/adsw-perception.sh"
+          - "ros2"
+          - "launch"
+          - "obigo_launch"
+          - "sample_adsw_perception_run.launch.xml"
+          - "map_path:=/autoware_map/${AUTOWARE_MAP_SET:-KCity_map_251231}"
+          - "data_path:=/autoware_map/autoware_data"
+          - "vehicle_model:=sample_vehicle"
+          - "sensor_model:=sample_sensor_kit"
+          - "rviz:=false"
         services:
           - package: ""
             name: "autoware-perception"
@@ -102,9 +119,16 @@ specs:
           - "-v"
           - "/dev/shm:/dev/shm"
           - "-v"
-          - "/home/goasp/autoware_map:/autoware_map"
+          - "${AUTOWARE_MAP_ROOT:-/home/beyhpc/autoware_map}:/autoware_map:ro"
         command_args:
-          - "/autoware/start_script/adsw-decision.sh"
+          - "ros2"
+          - "launch"
+          - "obigo_launch"
+          - "sample_adsw_decision_run.launch.xml"
+          - "map_path:=/autoware_map/${AUTOWARE_MAP_SET:-KCity_map_251231}"
+          - "data_path:=/autoware_map/autoware_data"
+          - "vehicle_model:=sample_vehicle"
+          - "sensor_model:=sample_sensor_kit"
         services:
           - package: ""
             name: "autoware-decision"
@@ -131,9 +155,16 @@ specs:
           - "-v"
           - "/dev/shm:/dev/shm"
           - "-v"
-          - "/home/goasp/autoware_map:/autoware_map"
+          - "${AUTOWARE_MAP_ROOT:-/home/beyhpc/autoware_map}:/autoware_map:ro"
         command_args:
-          - "/autoware/start_script/adsw-control.sh"
+          - "ros2"
+          - "launch"
+          - "obigo_launch"
+          - "sample_adsw_control_run.launch.xml"
+          - "map_path:=/autoware_map/${AUTOWARE_MAP_SET:-KCity_map_251231}"
+          - "data_path:=/autoware_map/autoware_data"
+          - "vehicle_model:=sample_vehicle"
+          - "sensor_model:=sample_sensor_kit"
         services:
           - package: ""
             name: "autoware-control"

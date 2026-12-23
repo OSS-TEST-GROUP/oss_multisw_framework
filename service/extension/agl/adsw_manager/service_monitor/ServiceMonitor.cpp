@@ -58,7 +58,17 @@ namespace adsw_manager::agl {
             const bool heartbeat_ok = has_received && (now - last_time <= timeout_);
 
             ServiceState expected;
-            if (heartbeat_ok) {
+            if (app_controller_) {
+                // Settings 가 운영 중에 모드를 바꾸면 Pod 의 guard.sh 가 이 파일로 알아챈다
+                app_controller_->PublishWorkloadMode(app_name);
+            }
+            if (app_controller_ && app_controller_->IsK3sPreferred(app_name)) {
+                // k3s 우선 · docker 대체 — heartbeat 와 무관하게 매 주기 조정해야 한다
+                // (k3s 가 돌아오면 docker 대체를 내리는 것도 여기서 한다).
+                expected = app_controller_->ReconcileK3sPreferred(app_name)
+                               ? ServiceState::RUNNING
+                               : ServiceState::NOT_RUNNING;
+            } else if (heartbeat_ok) {
                 expected = ServiceState::RUNNING;
             } else if (use_docker_fallback_ && app_controller_) {
                 const auto docker = service_registry_->GetDockerInfo(app_name);

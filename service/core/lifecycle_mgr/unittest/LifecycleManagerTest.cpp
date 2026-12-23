@@ -750,8 +750,8 @@ TEST_F(LifecycleManagerHandlerTest, StateReportsForwardToStateMonitor) {
 }
 
 TEST_F(LifecycleManagerHandlerTest, UpdateServiceListForwardsToRegistry) {
-    EXPECT_CALL(*service_registry_, UpdateServiceList(nullptr)).WillOnce(Return(true));
-    handlers_.on_update_list(nullptr);
+    EXPECT_CALL(*service_registry_, UpdateServiceListFrom(nullptr, "owner-a")).WillOnce(Return(true));
+    handlers_.on_update_list(nullptr, "owner-a");
 }
 
 // ── null 가드 ───────────────────────────────────────────────────────────────
@@ -766,7 +766,7 @@ TEST_F(LifecycleManagerHandlerTest, HandlersAreNoOpWhenCollaboratorsAreGone) {
     EXPECT_CALL(*state_manager_, OnStart(_)).Times(0);
     EXPECT_CALL(*state_monitor_,
                 UpdateServicesState(::testing::A<lifecyclemgr::NotifyServiceState*>())).Times(0);
-    EXPECT_CALL(*service_registry_, UpdateServiceList(_)).Times(0);
+    EXPECT_CALL(*service_registry_, UpdateServiceListFrom(_, _)).Times(0);
 
     EXPECT_NO_THROW({
         handlers_.on_start(nullptr);
@@ -774,7 +774,7 @@ TEST_F(LifecycleManagerHandlerTest, HandlersAreNoOpWhenCollaboratorsAreGone) {
         handlers_.on_set_mode(nullptr);
         handlers_.on_get_state_resp(nullptr);
         handlers_.on_notify_state(nullptr);
-        handlers_.on_update_list(nullptr);
+        handlers_.on_update_list(nullptr, "");
         handlers_.on_notify_container_state(nullptr);
         handlers_.on_start_container_resp(nullptr);
         handlers_.on_stop_container_resp(nullptr);

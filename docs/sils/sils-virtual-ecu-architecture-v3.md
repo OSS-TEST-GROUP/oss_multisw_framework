@@ -915,21 +915,21 @@ docs/
 |---|---|---|
 | `tools/sils/topology_compiler/` | `tools/sils/topology_compiler/` | ✅ 일치 |
 | `tools/sils/run_coordinator/` | `tools/sils/run_coordinator/`(domain_lease.py) + `service/sils/run_coordinator/`(run_phase1.sh, test_fleet.sh) | ⚠️ 두 곳에 분산 |
-| `service/sils/vecu/{kernel,tick_inbox,ports,adapters,behaviors,scenarios}/` | 전부 **flat** `service/sils/vecu/src/*.hpp` — ports=`clock_source.hpp`·`behavior.hpp`, behaviors=`vehicle_behavior.hpp`·`vehicle_fmu_behavior.hpp`, tick_inbox=`tick_inbox.hpp`, scenarios=`scenario.hpp` | ⚠️ 구조만 다름(내용 존재) |
+| `service/sils/vecu/{kernel,tick_inbox,ports,adapters,behaviors,scenarios}/` | **flat** `service/sils/vecu/src/*.hpp` + **단일 vECU 통합(2026-11)**: `vehicle_interface_core.hpp`, `autoware_fastdds_port.hpp`, `backends/{inprocess,morai,carla,canonical}_backend.hpp` | ⚠️ 구조 통합·발전 |
 | `service/sils/vecu/descriptors/` | `service/sils/vecu/descriptors/` | ✅ 일치 |
-| `service/sils/clock_master/` | `service/sils/vecu/src/sils_clock_master.cc` (vecu 하위 실행 타깃 `sils_clock_master`) | ⚠️ 위치 다름 |
+| `service/sils/clock_master/` | `service/sils/vecu/src/sils_clock_master.cc` *(기본 `--build-sils`에서는 `SILS_BUILD_LEGACY_TOOLS=OFF`, 필요 시 `ON`)* | ⚠️ 옵션 분리 |
 | `service/sils/relay_gateway/` | 없음 | ❌ 미구현(선택 기능) |
-| `service/sils/external_integration/{bridge_supervisor,contract_adapter}/` | 없음 | ❌ 미구현(= 실 브리지, deferred) |
+| `service/sils/external_integration/{bridge_supervisor,contract_adapter}/` | 별도 프로세스 대신 `vehicle_interface` 내부 `AutowareFastDdsAdapter` + `IPlantBackend` 로 내장 통합 | ✅ vECU 내장 통합 |
 | `config/sils/{contracts,qos,topologies}` | + `channelmap`·`fmu`·`parity`·`regression`·`trace-schema` | ➕ 확장 |
-| `idl/dds/sils/{Tick,RunControl,VecuReport,ScenarioControl}.idl` | `TickControl.idl` + `EgoState.idl`·`VehicleControl.idl`·`ControlTarget.idl` | ⚠️ 이름·구성 다름 |
-| `docker/compose/docker-compose-sils.yaml` | 없음 | ❌ 미생성 |
+| `idl/dds/sils/{Tick,RunControl,VecuReport,ScenarioControl}.idl` | `TickControl.idl` + `EgoState.idl`·`VehicleControl.idl` *(과거 `ControlTarget.idl`은 FastDDS 직결로 제거)* | ⚠️ 이름·구성 변경 |
+| `docker/compose/docker-compose-sils.yaml` | 없음 *(대신 `Dockerfile.rel --target runtime-mmf-sils-vecu` 단독 이미지 제공)* | ⚠️ 단독 이미지 |
 | (§16에 없음) | `tools/sils/conformance/`(validate·evaluate·gate·compare_golden·parity·to_junit·import_openscenario), `tools/sils/{contracts,fmu,ci}/` | ➕ 문서 이후 추가 |
 
 **차이의 원인 3종:**
 
-1. **Earned-abstraction (구조)** — vecu는 6개 폴더로 미리 분리하지 않고 `src/` 평면을 유지한다. 제안된 조각들(ports/behaviors/tick_inbox/scenarios)은 폴더가 아니라 **헤더 파일**로 존재하며 기능은 모두 구현되어 있다.
-2. **문서 이후 진화 (추가)** — conformance kit, 버스결합 정규 IDL(`EgoState`/`VehicleControl`/`ControlTarget`), fmu·parity·regression·channelmap 설정은 §16 작성 이후 도입.
-3. **미구현 (기능 부재)** — 실제로 빠진 것은 `relay_gateway`, `external_integration`(실 브리지, 보류), compose 생성물뿐이다. 별도 `RunControl`/`VecuReport`/`ScenarioControl.idl`은 만들지 않았고, tick 제어는 `TickControl.idl`로 통합, vECU 리포트는 별도 IDL 대신 **JSONL trace**(§trace-schema)로 처리한다.
+1. **Earned-abstraction (구조)** — vecu는 6개 폴더로 미리 분리하지 않고 `src/` 평면을 유지한다. 제안된 조각들(ports/behaviors/tick_inbox/scenarios)은 폴더가 아니라 **헤더 파일**로 존재한다.
+2. **문서 이후 진화 (추가 및 2026-11 단일 vECU 통합)** — conformance kit, 정규 IDL(`EgoState`/`VehicleControl`), fmu·parity·regression·channelmap 설정 도입 이후, Autoware/MORAI/CARLA 직결 `vehicle_interface` 단일 바이너리로 수렴하고(`ControlTarget.idl` 및 외부 브리지 폐지), `oss-mmf-sils-vecu` 단독 도커 이미지로 MMF와 분리 패키징되었다.
+3. **미구현 (기능 부재)** — 실제로 빠진 것은 `relay_gateway`와 자동 생성 `docker-compose-sils.yaml`뿐이다. 별도 `RunControl`/`VecuReport`/`ScenarioControl.idl`은 만들지 않았고, tick 제어는 `TickControl.idl`로 통합, vECU 리포트는 별도 IDL 대신 **JSONL trace**(§trace-schema)로 처리한다.
 
 ---
 
@@ -1043,6 +1043,12 @@ Phase 1 통과 전에는 제외 기능의 풀 구현을 시작하지 않는다. 
 ---
 
 ## 20. 변경 이력
+
+### 단일 `vehicle_interface` 통합 및 단독 패키징 분리 (2026-11-16)
+
+- 분산 프로브/외부 브리지(`aw_*_bridge`, `ControlTarget.idl`) 및 다중 서브 ECU 예제를 **`vehicle_interface` 단일 바이너리**(`AutowareFastDdsAdapter` + `VehicleInterfaceCore` + 4종 `IPlantBackend`)로 통합
+- 기본 `--build-sils` 빌드는 `vehicle_interface` 단일 바이너리만 생성(`SILS_BUILD_LEGACY_TOOLS=OFF`, `SILS_BUILD_LEGACY_EXAMPLES=OFF`)
+- `Dockerfile.rel`의 `runtime-mmf-sils-vecu` 단독 이미지(`--sils-vecu-only`)를 MMF 코어(`runtime-mmf-core`)와 분리
 
 ### v3 vECU 계층 경계 보강 (2026-07-15)
 

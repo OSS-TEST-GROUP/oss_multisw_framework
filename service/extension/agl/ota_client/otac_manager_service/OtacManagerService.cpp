@@ -16,7 +16,18 @@ namespace ota_client::agl
     bool OtacManagerService::Initialize()
     {
 
-        DomainParticipantQos participant_qos = PARTICIPANT_QOS_DEFAULT;
+        // get_default_participant_qos(), NOT a copy of PARTICIPANT_QOS_DEFAULT: Fast DDS applies
+        // the XML default profile (FASTDDS_DEFAULT_PROFILES_FILE, UDP-only) only when the
+        // constant is passed BY ADDRESS. A local copy drops it and turns builtin SHM on, which
+        // stalled this participant's sends next to the AP container (private /dev/shm) on 151,
+        // 2026-11-20.
+        // load_profiles() FIRST: get_default_participant_qos() does not read the XML file itself --
+        // only create_participant() and friends call load_profiles() (Fast DDS 3.2.2,
+        // DomainParticipantFactory.cpp:158/306/472). Without it this returns the built-in default
+        // (SHM on). Measured on 151, 2026-11-21: OtaManager/diagnostics/viss-server showed
+        // dds.shm.* threads until this call was added.
+        DomainParticipantFactory::get_instance()->load_profiles();
+        DomainParticipantQos participant_qos = DomainParticipantFactory::get_instance()->get_default_participant_qos();
         participant_qos.name("ota client participant");
         // Per-board DDS-plane isolation. Precedence: MMF_DDS_DOMAIN_ID (per-service
         // override) > DDS_DOMAIN_ID (canonical DDS plane) > 0. Raw Fast-DDS ignores

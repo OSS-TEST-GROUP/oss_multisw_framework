@@ -87,6 +87,13 @@ namespace adsw_manager::agl {
             if (!app_controller_->CanControlApp(app_name)) {
                 continue;
             }
+            app_controller_->PublishWorkloadMode(app_name);
+            if (app_controller_->IsK3sPreferred(app_name)) {
+                // 부팅 직후에 docker 로 띄우면 곧 뜰 k3s Pod 와 경합한다. 모니터가 claim 을
+                // grace 만큼 기다린 뒤에만 대체 기동한다 (AppController::ReconcileK3sPreferred).
+                LOG_INFO("[ADSWManager] " << app_name << " prefers k3s — docker only as fallback");
+                continue;
+            }
 
             LOG_INFO("[ADSWManager] Starting Docker-backed service: " << app_name);
             if (!service_controller_->StartService(app_name)) {

@@ -10,6 +10,7 @@ find_package(nlohmann_json QUIET)
 
 set(GENERATED_OTA_DIR ${CMAKE_INSTALL_PREFIX}/generated/idl)
 file(GLOB GENERATED_OTA_FILES "${GENERATED_OTA_DIR}/ota_mgr/*.cxx")
+file(GLOB GENERATED_COMMON_FILES "${GENERATED_OTA_DIR}/common/*.cxx")
 # NotifyOtaMgrHeartbeat 는 OtamDiagnosticServiceMsg.idl 에 정의되어 그 combined
 # 생성물(OtamDiagnosticServiceMsg*.cxx)에 이미 포함된다. fastddsgen 이 참조용
 # per-type 파일(NotifyOtaMgrHeartbeat*.cxx)도 별도 생성하므로 GLOB 이 둘 다 잡아
@@ -33,7 +34,8 @@ add_library(ota_client_core STATIC
             ${OTAC_MANAGER_SERVICE}
             ${OTAC_STORE}
             ${COMMON}
-            ${GENERATED_OTA_FILES})
+            ${GENERATED_OTA_FILES}
+            ${GENERATED_COMMON_FILES})
 
 target_include_directories(ota_client_core PUBLIC
                            .

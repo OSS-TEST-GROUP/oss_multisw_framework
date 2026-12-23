@@ -1,0 +1,122 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hmi-launcher
+  namespace: hmi
+  labels:
+    app.kubernetes.io/name: hmi-launcher
+    app.kubernetes.io/part-of: hmi
+spec:
+  # 차량 HMI 의 첫 화면(AGL 배경 앱). 차량당 클러스터 1 개 — 151(Compute)이 server, HMI 보드는
+  # agent 다(2026-10-27 결정). agent 는 server 없이 기동하지 못하므로(63 실측 2026-10-25: 151:6443
+  # 차단 시 activating 에서 멈춤) 151 이 늦거나 죽은 채 HMI 가 부팅하면 이 Pod 는 뜨지 않는다 —
+  # 그 경우의 화면은 이 매니페스트 밖(보드의 대체 기동)이 맡는다. 이미 떠 있는 동안 151 이 죽는 것은
+  # 괜찮다: 컨테이너는 k3s 내장 containerd(+shim)가 계속 돌리고(KillMode=process 라 agent 재시작에도 산다),
+  # 아래 tolerations 가 축출을 막는다. 부팅 때 server 가 없으면 보드의 adsw_manager 가 docker 로 대신 띄운다
+  # (deploy/k3s/_components/workload-guard).
+  replicas: 1
+  # ⚠️ 반드시 Recreate. agl-compositor 는 출력당 배경(BG) 앱을 하나만 둔다 — 롤링 업데이트로
+  #    두 런처가 잠시 겹치면 BG 자리를 다툰다(BG 앱을 잘못 activate 해 컴포지터가 죽은 적이 있다).
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: hmi-launcher
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: hmi-launcher
+        app.kubernetes.io/part-of: hmi
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: p3737-0000-p3701-0005
+      # HMI 보드와 server 사이가 끊겨도 런처를 축출하지 않는다. 기본값(300 초)이면 끊긴 지 5 분 뒤
+      # control plane 이 Pod 를 지우고, 다시 연결되는 순간 kubelet 이 런처를 내려 화면이 끊긴다.
+      # 이 Pod 가 갈 수 있는 노드는 하나뿐이라 다른 곳에 다시 띄울 이득도 없다.
+      tolerations:
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+        - key: node.kubernetes.io/not-ready
+          operator: Exists
+          effect: NoExecute
+      # rosbridge(151:9090)·Wayland·docker 를 호스트와 같은 네트워크로 쓴다(docker --net=host 와 동일).
+      hostNetwork: true
+      # 시작 래퍼가 nsenter 로 호스트의 agl-compositor 를 재시작한다(scripts/launcher-start.sh).
+      hostPID: true
+      # preStop 이 하위 컨테이너를 docker stop -t 5 로 내릴 시간
+      terminationGracePeriodSeconds: 20
+      dnsPolicy: ClusterFirstWithHostNet
+      securityContext:
+        # docker --group-add 999 (docker.sock 그룹) 와 동일
+        supplementalGroups: [999]
+      containers:
+        - name: hmi-launcher
+          # digest 고정 — OTA 업데이트 = 이 값(kustomization.yaml)을 바꿔 커밋하는 것
+          image: registry.obigo.com/oss/oss-hmi-launcher
+          imagePullPolicy: IfNotPresent
+          # command 로 ENTRYPOINT 를 **의도적으로** 바꾼다 — 시작 래퍼가 하위 컨테이너 정리·컴포지터
+          # 재시작을 한 뒤 원래 ENTRYPOINT(/usr/local/bin/agl-run.sh)로 exec 해 넘긴다. (그냥 덮어쓰면
+          # ENTRYPOINT 가 하던 일을 잃는다 — autoware 에서 그래서 4 일간 CrashLoopBackOff 였다.)
+          # args 는 그대로 agl-run.sh 에 전달된다(= docker 의 이미지 뒤 인자).
+          # 맨 앞은 guard.sh — "k3s 우선 · docker 대체" 규약(잠금)을 지키고 보드의 docker 대체
+          # 런처가 돌고 있으면 내린 뒤 launcher-start.sh 로 넘긴다 (deploy/k3s/_components/workload-guard).
+          command: ["/opt/oss-workload/guard.sh", "/opt/hmi-scripts/launcher-start.sh"]
+          args: ["hmi_launcher", "--window-type", "BG"]
+          lifecycle:
+            # 런처가 내려갈 때(OTA 교체·정지) 런처가 띄운 하위 컨테이너(rviz2 등)도 함께 내린다
+            preStop:
+              exec:
+                command: ["/opt/hmi-scripts/stop-children.sh"]
+          # docker run -it 와 같게 — flutter-auto 가 TTY 를 기대한다
+          tty: true
+          stdin: true
+          securityContext:
+            # --privileged: /dev/dri(GPU) 를 포함한 호스트 장치 접근. NET_RAW/NET_ADMIN 도 포함된다.
+            privileged: true
+          env:
+            # 보드의 docker 대체 런처(AGL adsw_manager 가 151 없이 부팅했을 때 띄운다)의 이름.
+            # guard.sh 가 docker.sock 으로 직접 내린다 — 둘이 agl_shell 을 다투지 않게.
+            - {name: OSS_FALLBACK_CONTAINER, value: hmi_launcher}
+            - {name: XDG_RUNTIME_DIR, value: /run/user/1001}
+            - {name: WAYLAND_DISPLAY, value: wayland-0}
+            - {name: LD_LIBRARY_PATH, value: /opt/nv-gl}
+            - {name: HMI_LAUNCHER_CONFIG, value: /etc/hmi_launcher/config.json}
+            - {name: XDG_CONFIG_HOME, value: /cfg}
+            - {name: MMF_DOMAIN_ENV_FILE, value: /mmf-config/domain.env}
+          volumeMounts:
+            - {name: wayland, mountPath: /run/user/1001}
+            - {name: nv-gl, mountPath: /opt/nv-gl, readOnly: true}
+            - {name: glvnd, mountPath: /usr/share/glvnd/egl_vendor.d, readOnly: true}
+            - {name: egl-platform, mountPath: /usr/share/egl/egl_external_platform.d, readOnly: true}
+            - {name: flutter-auto, mountPath: /usr/bin/flutter-auto, readOnly: true}
+            - {name: flutter-engine, mountPath: /usr/share/flutter/3.32.5, readOnly: true}
+            - {name: fonts, mountPath: /usr/share/fonts, readOnly: true}
+            - {name: fontconfig, mountPath: /etc/fonts, readOnly: true}
+            - {name: launcher-config, mountPath: /etc/hmi_launcher/config.json}
+            - {name: launcher-cfg, mountPath: /cfg}
+            - {name: mmf-config, mountPath: /mmf-config}
+            # 런처의 rviz2_panel 이 rviz2 컨테이너를 docker 로 직접 제어한다
+            - {name: docker-sock, mountPath: /var/run/docker.sock}
+            - {name: scripts, mountPath: /opt/hmi-scripts, readOnly: true}
+      # 호스트 경로는 보드 rootfs 의 것을 그대로 쓴다 — 드라이버·엔진·폰트는 커널/보드에 결합돼 이미지에
+      # 넣을 수 없다(oss_hmi_app 보드 배포 레시피와 같은 이유). type 을 지정해 없으면 기동을 거부하게 한다.
+      volumes:
+        - {name: wayland, hostPath: {path: /run/user/1001, type: Directory}}
+        - {name: nv-gl, hostPath: {path: /opt/nv-gl, type: Directory}}
+        - {name: glvnd, hostPath: {path: /usr/share/glvnd/egl_vendor.d, type: Directory}}
+        - {name: egl-platform, hostPath: {path: /usr/share/egl/egl_external_platform.d, type: Directory}}
+        - {name: flutter-auto, hostPath: {path: /usr/bin/flutter-auto, type: File}}
+        - {name: flutter-engine, hostPath: {path: /usr/share/flutter/3.32.5, type: Directory}}
+        - {name: fonts, hostPath: {path: /usr/share/fonts, type: Directory}}
+        - {name: fontconfig, hostPath: {path: /etc/fonts, type: Directory}}
+        - {name: launcher-config, hostPath: {path: /root/oss/hmi_launcher_config.json, type: File}}
+        - {name: launcher-cfg, hostPath: {path: /root/oss/hmi_launcher_cfg, type: Directory}}
+        - {name: mmf-config, hostPath: {path: /opt/mmf/config, type: Directory}}
+        - {name: docker-sock, hostPath: {path: /var/run/docker.sock, type: Socket}}
+        # kustomization.yaml 의 configMapGenerator 가 scripts/ 로 만든다(내용이 바뀌면 이름 해시가
+        # 바뀌어 파드가 다시 뜬다)
+        - name: scripts
+          configMap:
+            name: hmi-launcher-scripts
+            defaultMode: 0755

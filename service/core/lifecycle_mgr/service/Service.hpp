@@ -1,6 +1,7 @@
 #ifndef LIFECYCLE_SERVICE_HPP_
 #define LIFECYCLE_SERVICE_HPP_
 
+#include <atomic>
 #include <string>
 
 #include "include/ServiceState.hpp"
@@ -52,6 +53,14 @@ class Service {
     const std::string& GetContainerName() const { return container_name_; }
     void SetContainerName(const std::string& name) { container_name_ = name; }
 
+    // Set when an operator stops the service via ctrl/StopService.  While set,
+    // automatic recovery (any RecoveryPolicy) must not restart it — an
+    // explicit stop is honoured, as with systemd / docker "restart: always".
+    // Cleared by ctrl/StartService, or when the service is observed entering
+    // RUNNING again through any path (e.g. its container was restarted).
+    bool IsStopRequested() const { return stop_requested_.load(); }
+    void SetStopRequested(bool requested) { stop_requested_.store(requested); }
+
   private:
     std::string name_;
     ServiceType service_type_;
@@ -67,6 +76,7 @@ class Service {
     MwType mw_type_;
 
     std::string container_name_;  // F013
+    std::atomic<bool> stop_requested_{false};  // DDS callback threads read/write it
 
 };
 

@@ -56,6 +56,14 @@ services:
       - VISS_DDS_DOMAIN_ID=${DDS_DOMAIN_ID:-${ROS_DOMAIN_ID:-42}} # vehicle_info/viss
       - HEARTBEAT_INTERVAL_SEC=3
       - REST_URL=http://172.16.10.47:8080/upload
+      # OTA(ArgoCD) 접속 정보 — 값 없는 항목이라 env 파일/셸에 있을 때만 넘긴다(core_entrypoint.sh).
+      # 토큰은 저장소에 두지 않는다: 보드의 env 파일(151: /home/beyhpc/oss/.env)에만 둔다.
+      - OTAM_SERVER_URL
+      - OTAM_SERVER_TOKEN
+      - OTAM_SERVER_TLS_VERIFY
+      # VISS 프로바이더(gRPC) 주소 — 설정 파일(forest/server.json, 기본 localhost:50051) 대신 쓴다.
+      # 예: CARLA 브릿지 VISS_PROVIDER_GRPC_ADDRESS=172.16.10.68:50052. 설정 폴더를 덮어 마운트하지 말 것.
+      - VISS_PROVIDER_GRPC_ADDRESS
     healthcheck:
       test: [ "CMD-SHELL", "sleep 12" ]
       interval: 60s
@@ -94,17 +102,27 @@ services:
       - /dev/shm:/dev/shm
       #      - /run/user/1000:/run/user/1000
       - /var/run/docker.sock:/var/run/docker.sock
-      # domain_agent 가 이 호스트의 도메인 파일을 쓴다 (원격 Settings 반영)
-      - ${MMF_DOMAIN_DIR:-/opt/mmf/config}:/mmf-config:rw # adsw_manager → 컨테이너 기동 필수
-      # SAVED_SERVICE_LIST가 존재할 때만 전체 마운트 구문을 반환하고, 없으면 빈 문자열("")이 됨
+      # 도메인 파일은 이미지 안 /mmf-config-host/domain.env (DDS/ROS 42) 를 쓴다. 바꿔서 유지해야 하는
+      # 보드는 docker-compose-domain-host.override.yaml 을 더해 호스트 /opt/mmf/config 를 붙인다.
+      # 보드 서비스 목록 디렉토리(saved-service-list.yaml, k3s 보드는 adsw-observer.kubeconfig).
+      # adsw_manager 가 목록을 다시 저장하므로 uid 1000 이 쓸 수 있어야 한다. 홈 디렉토리 통째가 아니라
+      # 이 두 파일만 둔 전용 디렉토리를 권장한다(예: /opt/mmf/adsw). 비우면 이미지 기본 목록을 쓴다.
       - ${SAVED_REGISTRY_BACKUP:-/dev/null}:/config
+      # "k3s 우선 · docker 대체" 잠금 디렉토리 — k3s Pod 와 같은 호스트 경로, 재부팅 뒤에도 남는 디스크.
+      # k3s 를 안 쓰는 HPC 에선 빈 디렉토리일 뿐이다 (deploy/k3s/README.md §6).
+      - /var/lib/oss-workload:/var/lib/oss-workload
     restart: unless-stopped
     environment:
       - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-42} # DDS 도메인 격리
       - DDS_DOMAIN_ID=${DDS_DOMAIN_ID:-${ROS_DOMAIN_ID:-42}}
-      - MMF_DOMAIN_ENV_FILE=/mmf-config/domain.env
       - MMF_DDS_DOMAIN_ID=${DDS_DOMAIN_ID:-${ROS_DOMAIN_ID:-42}} # raw Fast-DDS
       - SAVED_REGISTRY_BACKUP=${SAVED_REGISTRY_BACKUP:+/config} # 서비스목록 백업/설정 디렉토리 경로
+      # 워크로드 실행 모드 (k3s | docker) — 우선순위: 런처 Settings 가 쓴 도메인 파일의
+      #   OSS_WORKLOAD_MODE > 이 값 > 서비스 목록 항목의 workload_mode > docker. 비우면 목록을 따른다.
+      - OSS_WORKLOAD_MODE=${OSS_WORKLOAD_MODE:-}
+      # k3s 상태를 읽는 kubeconfig(컨테이너 안 경로, 예: /config/adsw-observer.kubeconfig) —
+      # autoware 를 k3s 로 돌리는 보드만. 호스트 셸의 KUBECONFIG 가 새어 들지 않게 이름을 달리 받는다.
+      - KUBECONFIG=${OSS_KUBECONFIG:-}
 
   mmf-ext-agl:
     container_name: oss-mmf-ext-agl
@@ -224,6 +242,8 @@ services:
       - /dev/shm:/dev/shm
       - /run/user/${HMI_RUNTIME_UID:-1000}:/run/user/1000
       - /var/run/docker.sock:/var/run/docker.sock # adsw_manager → hmi_launcher 등 닥커 제어에 필수
+      # 런처 Settings 가 고른 워크로드 모드(domain.env 의 OSS_WORKLOAD_MODE) — adsw_manager 가 매 주기 읽는다(읽기 전용)
+      - ${MMF_DOMAIN_DIR:-/opt/mmf/config}:/mmf-config:ro
       # AGL 서비스 목록 오버라이드 필요 시 주석 해제
       # - ${AGL_SERVICE_LIST:-/opt/adsw/config/agl-service-list.yaml}:/oss/bin/config/agl-service-list.yaml:ro
       # x86_64 전용 hmi_launcher config: compose-up-agl.sh 실행 시 자동 주입됨

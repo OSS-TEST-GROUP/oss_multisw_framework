@@ -367,7 +367,7 @@
       <div class="plane vecu">
         <p class="ph"><span>vECU 컨테이너 &nbsp;(arm64 또는 x86)</span><span class="lang">C++ 만</span></p>
         <div class="rows">
-          <div class="row"><code>sils_vecu_viss_probe</code><span>SILS_* env 읽고 DDS publish. <b>Python 없음. 검증 안 함.</b></span></div>
+          <div class="row"><code>vehicle_interface</code><span>표준 단일 vECU 바이너리 (레거시 프로브 <code>sils_vecu_viss_probe</code>는 <code>SILS_BUILD_LEGACY_TOOLS=ON</code> 시). <b>Python 없음.</b></span></div>
         </div>
       </div>
     </div>
@@ -583,23 +583,21 @@ SILS_ATTEST_ARCH=x86_64  <span class="c"># sim</span></pre>
   run 도중 죽어도 컨테이너·PID·lease 를 회수할 수 있다(§14.4 crash 안전). 두 백엔드는 같은 host-side verify 를
   쓰며, docker 는 <code class="inl">--ipc=host</code> 가 없으면 SHM 경로가 끊겨 <b>matched-but-no-data</b>(2026-07 실측).</p>
 
-  <h2><span class="n">10</span> &nbsp;컨테이너 실행 &amp; MMF 통합 (누가 띄우나)</h2>
-  <p class="lede" style="margin-bottom:16px">이미지의 엔트리포인트는 probe 를 <b>PID 1 로 exec</b> — 컨테이너 수명이
-  곧 probe 프로세스다(<code class="inl">docker stop</code>→SIGTERM 직접→graceful). vECU 를 실제로 띄우는
-  주체는 두 경로가 있다.</p>
+  <h2><span class="n">10</span> &nbsp;컨테이너 실행 &amp; 단독 vECU 패키징</h2>
+  <p class="lede" style="margin-bottom:16px">단독 이미지 <code class="inl">runtime-mmf-sils-vecu</code>(<code class="inl">--sils-vecu-only</code>)의 엔트리포인트는 <code class="inl">vehicle_interface</code> 를 <b>PID 1 로 exec</b>하며, MMF 코어(<code class="inl">runtime-mmf-core</code>)와 분리 패키징된다.</p>
   <div class="scroll">
-    <pre class="code">docker run -d <span class="d">-e SILS_*=…  -e VISS_DDS_DOMAIN_ID=90</span> &lt;image&gt;
-  └─ entrypoint.sh ──exec──▶ sils_vecu_viss_probe <span class="d">(PID 1)</span>
-                               └─ getenv(SILS_*) 로 포트 선택 ──▶ DDS publish   <span class="c"># 컨테이너 수명 = probe</span></pre>
+    <pre class="code">docker run -d <span class="d">-e SILS_BACKEND=inprocess  -e VISS_DDS_DOMAIN_ID=90</span> oss-mmf-sils-vecu:local
+  └─ entrypoint.sh ──exec──▶ vehicle_interface <span class="d">(PID 1)</span>
+                               └─ getenv(SILS_*) 로 백엔드·안전 파라미터 선택 ──▶ DDS loop</pre>
   </div>
   <div class="qbundle" style="margin-top:16px">
     <p class="qtitle">entrypoint·이미지는 범용 — "실 vECU 정보"는 세 군데로 나뉜다</p>
     <div class="qrows">
-      <div class="qrow"><span class="qp">① 로직(구현)</span><span class="qv">probe 바이너리 (컴파일 baked) — 모든 포트 구현. env 가 하나 선택</span></div>
-      <div class="qrow"><span class="qp">② 선택·파라미터·경로</span><span class="qv"><b>SILS_* env</b> (런타임 주입) — behavior·Kp·faults·FMU 경로</span></div>
+      <div class="qrow"><span class="qp">① 로직(구현)</span><span class="qv"><code>vehicle_interface</code> 단일 바이너리 (AutowareFastDdsAdapter + 4종 백엔드 내장)</span></div>
+      <div class="qrow"><span class="qp">② 선택·파라미터·경로</span><span class="qv"><b>SILS_* env</b> (런타임 주입) — <code class="inl">SILS_BACKEND</code> · <code class="inl">SILS_VI_*</code> · FMU 경로</span></div>
       <div class="qrow"><span class="qp">③ 모델 데이터</span><span class="qv">컨테이너 파일시스템 — 실제 .fmu·replay (env 는 PATH 만)</span></div>
     </div>
-    <p class="qnote">entrypoint 에는 vECU 정보가 <b style="color:var(--gate)">전혀 없다</b> — 모든 인스턴스가 동일 이미지·entrypoint.
+    <p class="qnote">entrypoint 에는 특정 백엔드 정보가 <b style="color:var(--gate)">전혀 없다</b> — <code class="inl">inprocess</code>/<code class="inl">morai</code>/<code class="inl">carla</code>/<code class="inl">canonical</code> 모두 동일 이미지·entrypoint 사용.
     실행 중 정체 확인: <code style="font-family:var(--mono)">docker inspect … | grep ^SILS_</code>.</p>
   </div>
   <div class="own" style="margin-top:16px">
@@ -774,10 +772,9 @@ SILS_ATTEST_ARCH=x86_64  <span class="c"># sim</span></pre>
   </div>
   <p class="note" style="margin-top:12px">개발자는 <b>맨 위 칸만</b> 짜고 가운데를 링크. 안정성 계약은 <b>맨 아래 칸</b>(계약+trace 스키마)이지 C++ ABI 가 아니다(§2).
   P4b <code class="inl">BrakeCmdWireCodec</code> = "위 칸에서 네이티브 타입을 더해도 아래 경계는 그대로"의 실례.</p>
-  <p class="note"><b>실제 파일 내용(워크드 예제)</b> — <code class="inl">BrakeBehavior</code>·<code class="inl">BrakePlant</code>·
-  <code class="inl">brake.fmu</code>(modelDescription)·<code class="inl">BrakeCmd.idl</code>(네이티브 타입) 은 이제
-  <b>실재</b>: <code class="inl">service/sils/examples/brake-ecu{,-native}/</code> (빌드·실행 검증). 전체 설명은
-  <a href="sils-understanding.md" style="color:var(--accent)">문서 §5.7</a>.</p>
+  <p class="note"><b>실제 구현(2026-11 현행)</b> — 표준 Active vECU 는 <code class="inl">service/sils/examples/vehicle-interface/</code> (<code class="inl">vehicle_interface</code> 단일 바이너리)로 통합되었으며,
+  <code class="inl">examples/brake-ecu/</code> 는 레거시 학습용 예제(<code class="inl">SILS_BUILD_LEGACY_EXAMPLES=OFF</code>)로 유지됩니다. 전체 설명은
+  <a href="sils-understanding.md" style="color:var(--accent)">문서 §5.7</a> 및 <a href="sils-vehicle-interface-autoware.md" style="color:var(--accent)">vECU 가이드</a>.</p>
 
   <p class="foot">run_loop.hpp(RunProbe) · clock_source · behavior · plant · scenario · wire.hpp &nbsp;|&nbsp; 문서: docs/sils/sils-understanding.md (1–5장) &nbsp;|&nbsp; trace → 6장 evaluate · 충실도 → 7장</p>
 
@@ -939,6 +936,6 @@ SILS_ATTEST_ARCH=x86_64  <span class="c"># sim</span></pre>
   <p class="foot">domain_lease.py · run_phase1.sh · evaluate.py(evaluate_fleet) &nbsp;|&nbsp; 문서 §11 &nbsp;|&nbsp; 확장 모델 → sils-extension-model.md</p>
 </div>
 
-<div id="sils-doc-stamp" style="max-width:1100px;margin:2rem auto 1.5rem;padding:.75rem 1rem;border-left:3px solid #f0a800;background:rgba(240,168,0,.08);font:13px/1.6 system-ui,-apple-system,sans-serif;color:inherit;opacity:.9"><strong>이 HTML 은 손으로 만든 시각 요약이며 생성 스크립트가 없다 — 정본은 짝이 되는 <code>.md</code> 다.</strong> 내용이 충돌하면 <code>.md</code> 를 믿을 것. 기준 commit: <code>3c61230</code> · 정합성 점검 2026-08-04.</div>
+<div id="sils-doc-stamp" style="max-width:1100px;margin:2rem auto 1.5rem;padding:.75rem 1rem;border-left:3px solid #f0a800;background:rgba(240,168,0,.08);font:13px/1.6 system-ui,-apple-system,sans-serif;color:inherit;opacity:.9"><strong>이 HTML 은 손으로 만든 시각 요약이며 생성 스크립트가 없다 — 정본은 짝이 되는 <code>.md</code> 다.</strong> <code>vehicle_interface</code> 단일 vECU 통합·단독 Docker 분리 패키징(<code>--sils-vecu-only</code>) 반영 · 최종 점검 2026-11-16.</div>
 </body>
 </html>

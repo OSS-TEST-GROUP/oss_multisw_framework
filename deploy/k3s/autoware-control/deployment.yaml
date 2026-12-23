@@ -1,0 +1,107 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: autoware-control
+  namespace: adsw
+  labels:
+    app.kubernetes.io/name: autoware-control
+    app.kubernetes.io/part-of: adsw
+spec:
+  # 단일 인스턴스(차량 1대에 파티션 1개). 롤링 중 두 개가 동시에 뜨면 같은
+  # ROS_DOMAIN_ID 에서 ROS 노드 이름이 충돌하므로 Recreate 로 교체한다.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: autoware-control
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: autoware-control
+        app.kubernetes.io/part-of: adsw
+    spec:
+      # 컴퓨트 보드(151)에 고정. 2노드 클러스터라 미지정 시 81 로 갈 수 있다.
+      nodeSelector:
+        kubernetes.io/hostname: beyhpc
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+        - key: node-role.kubernetes.io/master
+          operator: Exists
+          effect: NoSchedule
+      # DDS 는 호스트 네트워크로 통신한다 — flannel 오버레이를 타면 멀티캐스트
+      # 디스커버리가 끊겨 다른 보드·호스트 프로세스와 같은 도메인에 못 든다.
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      # ros2 launch 의 launch_ros_<PID> 노드명을 호스트 PID 공간에서 유일하게 만들어
+      # autoware duplicated_node_checker 의 중복 경고를 없앤다(docker --pid=host 와 동일).
+      hostPID: true
+      restartPolicy: Always
+      containers:
+        - name: autoware-control
+          # ⚠️ GitOps 에서 이미지 태그는 desired 상태다. 가변 태그를 그대로 두면
+          #    "git 은 안 바뀌었는데 내용이 달라지는" 상태가 되어 sync/롤백이 의미를 잃는다.
+          #    배포 파이프라인이 kustomization.yaml 의 newTag 를 불변 태그로 갱신한다.
+          image: ghcr.io/oss-test-group/autoware-partition:adsw-control
+          imagePullPolicy: IfNotPresent
+          # k8s 의 command 는 **이미지 ENTRYPOINT 를 덮어쓴다**. 이 이미지의
+          # ENTRYPOINT(/ros_entrypoint.sh)가 ROS 환경을 source 하므로 덮어쓰면
+          # "ros2: command not found" 로 CrashLoopBackOff 가 된다(실측 2026-10-20).
+          # docker 는 이미지명 뒤 인자를 CMD 로 넘기므로 k8s 에서는 args 로 옮긴다.
+          # start_script 대신 launch 를 직접 부른다 — 스크립트가 map_path:=/autoware_map
+          # (맵 세트들의 부모)를 하드코딩해 맵을 고를 수 없기 때문이다. control 은 맵
+          # 컴포넌트를 띄우지 않지만(perception 담당), 세 파티션이 같은 맵을 가리켜야
+          # 하므로 같은 값을 받는다. 상세는 autoware-perception/deployment.yaml 주석.
+          # 맵 선택(오버라이드 > git 디폴트)과 기동 거부 규칙은 perception 과 같다 —
+          # 이유는 autoware-perception/deployment.yaml 주석.
+          # 실행 스크립트는 scripts/start.sh(ConfigMap)로 뺐다. guard.sh 가 "k3s 우선 · docker 대체"
+          # 규약을 지킨 뒤 그 스크립트를 exec 한다 — docker 대체도 같은 스크립트를 쓴다
+          # (deploy/k3s/_components/workload-guard).
+          args: ["bash", "/opt/oss-workload/guard.sh", "bash", "/opt/autoware-start/start.sh"]
+          env:
+            # docker 대체에 넘길 실행 스크립트와 환경 — guard.sh 가 /var/lib/oss-workload 에 남긴다
+            - name: OSS_WORKLOAD_START
+              value: /opt/autoware-start/start.sh
+            - name: OSS_WORKLOAD_ENV
+              value: "ROS_DOMAIN_ID AUTOWARE_MAP_SET AUTOWARE_MAP_SET_OVERRIDE LIBGL_ALWAYS_SOFTWARE"
+            - name: ROS_DOMAIN_ID
+              value: "42"
+            # ⚠️ 세 파티션이 같은 값이어야 한다 (perception 주석 참조).
+            - name: AUTOWARE_MAP_SET
+              value: "KCity_map_251231"
+            - name: AUTOWARE_MAP_SET_OVERRIDE
+              valueFrom:
+                configMapKeyRef:
+                  name: autoware-map
+                  key: map_set
+                  optional: true
+          # host network/PID + 공유메모리 조합에 필요(docker 구성과 동일 수준).
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - name: start-script
+              mountPath: /opt/autoware-start
+            # Fast-DDS 공유메모리 전송 — 호스트와 같은 세그먼트를 봐야 한다.
+            - name: dev-shm
+              mountPath: /dev/shm
+            - name: autoware-map
+              mountPath: /autoware_map
+              readOnly: true
+      volumes:
+        - name: start-script
+          configMap:
+            name: autoware-control-start
+            defaultMode: 0755
+        - name: dev-shm
+          hostPath:
+            path: /dev/shm
+            type: Directory
+        # 맵 세트들의 **부모** — 맵 선택은 AUTOWARE_MAP_SET 으로 한다.
+        # ⚠️ 보드별 경로가 다르다(docker 구성은 67 보드 기준 /home/goasp/autoware_map).
+        # type: Directory — 없으면 빈 디렉토리를 만들지 말고 멈춰서 이유를 보여준다.
+        - name: autoware-map
+          hostPath:
+            path: /home/beyhpc/autoware_map
+            type: Directory

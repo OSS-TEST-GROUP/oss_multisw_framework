@@ -12,7 +12,7 @@ class Service;
 
 class ManagerBase {
   public:
-    ManagerBase(LifecycleManager& lifecycle);
+    explicit ManagerBase(LifecycleManager& lifecycle);
     virtual ~ManagerBase() = default;
     std::shared_ptr<DDSTransmitter> GetTransmitter();
     std::shared_ptr<Service> GetService(std::string name);

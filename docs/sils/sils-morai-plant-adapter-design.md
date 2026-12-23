@@ -1,15 +1,16 @@
-# SiLS — MORAI / AWSIM Plant 어댑터 설계안 (3안 비교)
+# SiLS — MORAI / AWSIM Plant 어댑터 연동 설계 및 구현 사양서
 
-> 상태: **설계 검토 단계 (구현 전)**
-> 대상: `service/sils/vecu` (libsils_vecu SDK)
-> 관련: [sils-morai-autoware-topology.html](sils-morai-autoware-topology.html) ①/④, [sils-morai-simulator-integration-review.md](sils-morai-simulator-integration-review.md), 아키텍처 v3 §11 (L3 plant coupling)
-> 작성: 2026-07-22
+> **상태: 구현 완료 (`service/sils/vecu/src/backends/morai_backend.hpp`, 기존 Option 2 설계 이력 + 단일 vECU `MoraiBackend` 통합 완료)**  
+> **대상:** `service/sils/vecu` 단일 vECU의 MORAI 백엔드 플러그인  
+> **관련 문서:** [sils-vehicle-interface-autoware.md](sils-vehicle-interface-autoware.md), [sils-carla-plant-adapter-design.md](sils-carla-plant-adapter-design.md), [sils-integration-topology.md](sils-integration-topology.md)  
+> **최신 개정일:** 2026-11-16  
 
 ---
 
 ## 0. 이 문서의 목적
 
-MORAI(또는 TIER IV **AWSIM**)를 SiLS vECU의 plant로 붙일 때, **어느 포트로 어떻게 결합할지**를 확정하기 위한 설계 비교. 코드부터 짜지 않고 **프레이밍 결정**을 먼저 내리는 게 목적 — 이 결정이 이후 구현 전체를 가른다. earned-abstraction 원칙상, "MORAI라는 두 번째 실소비자"가 생겼으므로 지금이 추상화를 확정할 시점이다.
+단일 vECU(`vehicle_interface_vecu`)에서 MORAI 시뮬레이터를 플랜트 백엔드로 연동하기 위한 `IPlantBackend` 구현체(`MoraiBackend`)의 설계 및 단위 변환 사양을 기술합니다.
+외부 프로세스 브리지 없이 **FastDDS**를 통해 MORAI 전용 ROS 2 토픽을 직접 구독/발행하며, `MORAI-ROS2_morai_msgs` 공식 패키지 규격을 100% 준수합니다.
 
 ---
 
@@ -213,4 +214,23 @@ S3까지 재현 가능한 trace를 *만들었으니*, S4는 conformance 툴이 �
 
 ---
 
-*S1~S5 완료. 다음은 실 브리지 #1(외부 컴포넌트) — BR-C-1 답 확인 후 착수.*
+## 7. 단일 vECU 체제 전환 및 직접 FastDDS 연동 사양 (2026-11 개정)
+
+과거 §2의 Option 2(외부 MORAI 브리지 + 정준 버스 `EgoState`/`VehicleControl` 경유)로 프로토타입을 검증한 뒤, 운영 단순화 및 지연 최소화를 위해 **단일 vECU(`vehicle_interface`) 내장 `IPlantBackend` 플러그인(`MoraiBackend`)**으로 통합되었습니다 (`SILS_BACKEND=morai`). 외부 브리지 프로세스 없이 vECU가 FastDDS로 MORAI 전용 토픽을 직접 송수신합니다. (기존 정준 버스 호환은 `CanonicalDdsBackend`, `SILS_BACKEND=canonical`로 유지됩니다.)
+
+### 7.1 통신 토픽 및 IDL 매핑
+- **CtrlCmd 송신 (vECU → MORAI)**:
+  - 토픽: `rt/ctrl_cmd` (`<SILS_MORAI_MSG_PKG>::msg::dds_::CtrlCmd_`, 환경변수 `SILS_MORAI_CMD_TOPIC` 변경 가능)
+  - 제어 모드: `longl_cmd_type=3` (가속도 $\text{m/s}^2$ 모드 기본) 및 `1`(페달), `2`(속도 $\text{km/h}$) 지원 (`SILS_MORAI_LONGL_CMD_TYPE`)
+  - 조향 모드: 라디안 기본 및 정규화(`SILS_MORAI_STEER_MODE=normalized`) 지원
+- **EgoVehicleStatus 수신 (MORAI → vECU)**:
+  - 토픽: `rt/Ego_topic` (`<SILS_MORAI_MSG_PKG>::msg::dds_::EgoVehicleStatus_`, `SILS_MORAI_EGO_TOPIC` 변경 가능)
+  - 단위 변환(`morai_mapping.hpp`): `heading`[deg] $\to$ `yaw`[rad], `front_steer`[deg] $\to$ `steering_angle`[rad], `angular_velocity.z`[deg/s] $\to$ `yaw_rate`[rad/s], `velocity.x`[km/h 또는 m/s 옵션] $\to$ `vx`[m/s]
+- **Lamps 송신 (vECU → MORAI)**:
+  - 토픽: `rt/lamps` (`<SILS_MORAI_MSG_PKG>::msg::dds_::Lamps_`, `SILS_MORAI_LAMPS_TOPIC` 변경 가능) — 방향지시등·비상등 제어
+  - *(참고: `EventInfo.idl` 및 `rt/Service_MoraiEventCmd` 스키마도 `idl/dds/ros2/morai_msgs/` 및 `MoraiConfig`에 정의되어 확장 대비 중)*
+
+### 7.2 검증 현황
+- `test_plant_backends_mapping.cpp`: 단위/스케일 변환 순수 검증 (33 checks PASS)
+- `test_fastdds_integration.cpp`: Mock MORAI Sim 폐루프 FastDDS 연동 검증 통과 (`CtrlCmd` 송신 및 `EgoVehicleStatus` 변환 포함 41 checks PASS)
+

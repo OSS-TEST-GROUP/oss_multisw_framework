@@ -134,6 +134,47 @@ module otamanager {
 };
 
 /**
+[Topic] "/mmf/otamanager/otaactor_service/SetOtaServerConfig"
+
+Inject the OTA(ArgoCD) backend endpoint and credential at runtime, so an
+operator can rotate an expired API token from ota_monitor without rebuilding
+or redeploying the Manager.
+
+An empty string means "leave this field unchanged", so the monitor can send a
+token alone (the usual case: rotation) without restating the url.
+
+The Manager persists what it receives (owner-only file) and re-authenticates
+immediately, so the change survives a restart.
+
+SECURITY: `token` is a deployment credential and this travels over the plain
+rosbridge/DDS bus, which is unauthenticated here. Use a dedicated ArgoCD
+account token scoped to applications get/sync with a short expiry — never the
+admin credential. The Manager never echoes the token back; the response
+carries only a result code.
+**/
+module otamanager {
+    struct SetOtaServerConfig {
+        long id;          // Request ID
+        string url;       // OTA server base url, e.g. https://cd.obigo.com ("" = keep)
+        string token;     // ArgoCD API token ("" = keep)
+    };
+};
+
+/**
+[Topic] "/mmf/otamanager/otaactor_service/SetOtaServerConfigResponse"
+
+ret_code:
+  SUCCESS — stored, persisted and re-authenticated against the OTA server
+  FAIL    — nothing usable supplied, or the server rejected the credential
+**/
+module otamanager {
+    struct SetOtaServerConfigResponse {
+        long id;  // Response ID (matching the Request ID)
+        ReturnValue ret_code;
+    };
+};
+
+/**
 [Topic] "/mmf/otamanager/otaactor_service/DeleteOtaClientRegistration"
 
 Remove a client and all its app entries from the Manager's registry,

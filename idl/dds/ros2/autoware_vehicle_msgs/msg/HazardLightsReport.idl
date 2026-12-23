@@ -1,0 +1,19 @@
+#ifndef __autoware_vehicle_msgs__msg__HazardLightsReport__idl__
+#define __autoware_vehicle_msgs__msg__HazardLightsReport__idl__
+
+#include "builtin_interfaces/msg/Time.idl"
+
+module autoware_vehicle_msgs {
+  module msg {
+    module HazardLightsReport_Constants {
+      const uint8 DISABLE = 1;
+      const uint8 ENABLE = 2;
+    };
+    struct HazardLightsReport {
+      builtin_interfaces::msg::Time stamp;
+      uint8 report;
+    };
+  };
+};
+
+#endif

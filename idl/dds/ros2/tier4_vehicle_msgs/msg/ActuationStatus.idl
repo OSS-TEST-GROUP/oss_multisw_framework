@@ -1,0 +1,14 @@
+#ifndef __tier4_vehicle_msgs__msg__ActuationStatus__idl__
+#define __tier4_vehicle_msgs__msg__ActuationStatus__idl__
+
+module tier4_vehicle_msgs {
+  module msg {
+    struct ActuationStatus {
+      double accel_status;
+      double brake_status;
+      double steer_status;
+    };
+  };
+};
+
+#endif

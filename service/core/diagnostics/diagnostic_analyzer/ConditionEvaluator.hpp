@@ -47,6 +47,11 @@ class ConditionEvaluator {
 
     bool EvaluateCondition(const std::string& condition);
 
+    // 정책 메시지의 {Message.field} 자리표시자를 현재 값으로 채운다
+    // (예: "{LifecycleDiagReport.running_service_num}"). 값을 못 찾거나 숫자·bool·문자열이
+    // 아니면 자리표시자를 그대로 둔다.
+    std::string FormatMessage(const std::string& message_template);
+
     ConditionExpression ParseConditionExpression(const std::string& condition);
     ConditionOperandType EvaluateOperandType(ConditionExpression& cond_expression);
 

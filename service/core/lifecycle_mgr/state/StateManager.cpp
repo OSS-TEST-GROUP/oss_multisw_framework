@@ -102,6 +102,11 @@ void StateManager::ProcessServiceHandling(const std::set<std::shared_ptr<Service
         switch (action)
         {
         case ServiceControlAction::START:
+            if (service->IsStopRequested()) {
+                LOG_INFO("ProcessServiceHandling: '" << service->GetName()
+                         << "' was stopped by ctrl/StopService — skip automatic restart");
+                break;
+            }
             start_map[service->GetMwType()].push_back(service->GetName());
             break;
 
@@ -234,6 +239,20 @@ void StateManager::OnStop(lifecyclemgr::StopServiceResponse* message){
 
     if (message->ret_code() != lifecyclemgr::ReturnCode::SUCCESS){
         LOG_ERROR("Service Stop Failure " << static_cast<int32_t>(message->ret_code()));
+        // StopServiceResponse names no service.  Any service still RUNNING
+        // with a pending operator stop was not stopped — lift the flag so a
+        // later crash is recovered as usual.
+        std::shared_ptr<ServiceRegistry> registry = GetRegistry();
+        if (registry != nullptr) {
+            for (const auto& group : registry->GetGroupList()) {
+                for (const auto& svc : registry->GetServicesByGroup(group)) {
+                    if (svc && svc->IsStopRequested() &&
+                        svc->GetServiceState() == ServiceState::RUNNING) {
+                        svc->SetStopRequested(false);
+                    }
+                }
+            }
+        }
     }
     PublishCtrlResponse(MessageType::CTRL_STOP_SERVICE_RESPONSE, message->ret_code());
 }
@@ -323,6 +342,11 @@ void StateManager::HandleCtrlStartService(lifecyclemgr::CtrlStartServiceRequest*
         return;
     }
 
+    // An explicit start lifts a previous operator stop.
+    for (const auto& name : names){
+        GetService(name)->SetStopRequested(false);
+    }
+
     for (auto& entry : by_os){
         start_request_.service_list() = entry.second;
         start_request_.mw_type() = TypeConvert::ToMwType(entry.first);
@@ -364,6 +388,13 @@ void StateManager::HandleCtrlStopService(lifecyclemgr::CtrlStopServiceRequest* m
         PublishCtrlResponse(MessageType::CTRL_STOP_SERVICE_RESPONSE,
                             lifecyclemgr::ReturnCode::FAILED);
         return;
+    }
+
+    // Mark before sending: the NotifyServiceState(NOT_RUNNING) this stop
+    // triggers must already see the flag, or ALWAYS recovery restarts the
+    // service within the same second (IntegrationTest #57/#58).
+    for (const auto& name : names){
+        GetService(name)->SetStopRequested(true);
     }
 
     for (auto& entry : by_os){

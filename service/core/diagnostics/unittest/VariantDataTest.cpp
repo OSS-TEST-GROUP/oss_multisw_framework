@@ -956,6 +956,140 @@ TEST_F(VariantDataTest, GetChild_EdgeCases_TC001) {
     EXPECT_EQ("child_name", p_child->GetName());
 }
 
+
+// ============================================================================
+// variant 대안 전수 스윕
+// ============================================================================
+//
+// VariantData 의 접근자는 전부 std::visit + 제네릭 람다다. 람다는 variant 의
+// **대안 타입마다 한 벌씩 인스턴스화**되므로(현재 31 종 x 13 개 visit 지점),
+// 테스트가 실제로 저장한 타입의 인스턴스만 실행되고 나머지는 미실행으로 남는다.
+// 그래서 VariantData.cpp 의 펑션 커버리지가 25%(111/441) 였다 — 라인 커버리지는
+// 94.7% 인데 펑션만 낮았던 이유가 이것이다.
+//
+// 여기서는 대안 타입을 하나씩 저장한 뒤 모든 접근자를 통과시킨다. 각 람다의
+// if constexpr 가드가 타입별로 갈라지므로 어떤 조합도 예외를 내지 않는다.
+// 값 자체를 검증하는 것은 위의 개별 테스트들이 하고, 이 테스트는 "모든 타입이
+// 모든 접근자를 통과해도 죽지 않는다"는 것과 인스턴스화 실행을 담당한다.
+
+// 픽스처(VariantDataTest)를 쓰는 이유: VariantData 의 실패 경로가 전역
+// Mock_Logger 를 통해 로그를 남긴다. 픽스처 SetUp 이 그것을 만들어 주지
+// 않으면 널 역참조로 죽는다.
+
+namespace {
+
+template <typename T> struct IsStdVector : std::false_type {};
+template <typename E, typename A> struct IsStdVector<std::vector<E, A>> : std::true_type {};
+
+// 리스트 접근자(index 0)가 실제로 원소를 집도록 벡터는 원소 1개로 만든다.
+template <typename T>
+T MakeSampleValue() {
+    if constexpr (IsStdVector<T>::value) {
+        T v;
+        v.resize(1);
+        return v;
+    } else {
+        return T{};
+    }
+}
+
+template <std::size_t I>
+void ExerciseAlternative() {
+    using T = std::variant_alternative_t<I, VariantType>;
+
+    VariantData d;
+    d.SetName("sweep");
+    d.SetValue<T>("k", MakeSampleValue<T>());
+
+    int64_t  i64 = 0;
+    uint64_t u64 = 0;
+    double   dbl = 0.0;
+    bool     b   = false;
+    std::string s;
+
+    // 스칼라 접근자
+    d.GetInt64("k", i64);
+    d.GetUInt64("k", u64);
+    d.GetDouble("k", dbl);
+    d.GetBoolean("k", b);
+    d.GetString("k", s);
+
+    // 리스트 접근자
+    d.GetInt64FromList("k", 0, i64);
+    d.GetUInt64FromList("k", 0, u64);
+    d.GetDoubleFromList("k", 0, dbl);
+    d.GetBooleanFromList("k", 0, b);
+    d.GetStringFromList("k", 0, s);
+
+    // 범위 밖 인덱스 — 리스트 람다의 size 가드 분기
+    d.GetInt64FromList("k", 99, i64);
+    d.GetStringFromList("k", 99, s);
+
+    // 자식/변이체/타입/직렬화
+    (void)d.GetChild("k");
+    (void)d.GetChildFromList("k", 0);
+    (void)d.GetValueAsVariant("k");
+    (void)d.GetValueAsVariantFromList("k", 0);
+    (void)d.GetValueAsVariantFromList("k", 99);
+    (void)d.GetValueType("k");
+    (void)d.ToJson();
+
+    // 메타 접근자
+    (void)d.HasKey("k");
+    (void)d.GetKeyList();
+    (void)d.GetValueNum();
+    (void)d.GetName();
+}
+
+template <std::size_t... Is>
+void ExerciseAll(std::index_sequence<Is...>) {
+    (ExerciseAlternative<Is>(), ...);
+}
+
+}  // namespace
+
+TEST_F(VariantDataTest, AlternativeSweep_EveryAlternativePassesEveryAccessor) {
+    constexpr std::size_t kAlternatives = std::variant_size_v<VariantType>;
+    EXPECT_GT(kAlternatives, 0u);
+    EXPECT_NO_THROW(ExerciseAll(std::make_index_sequence<kAlternatives>{}));
+}
+
+// 빈 벡터로도 한 바퀴 — 리스트 접근자의 "원소 없음" 경로.
+TEST_F(VariantDataTest, AlternativeSweep_EmptyListAccessorsReturnFalse) {
+    VariantData d;
+    d.SetValue<std::vector<int32_t>>("empty", {});
+
+    int64_t i64 = 0;
+    std::string s;
+    EXPECT_FALSE(d.GetInt64FromList("empty", 0, i64));
+    EXPECT_FALSE(d.GetStringFromList("empty", 0, s));
+    EXPECT_EQ(nullptr, d.GetChildFromList("empty", 0));
+}
+
+// 없는 키 — 모든 접근자의 HasKey 조기 반환.
+TEST_F(VariantDataTest, AlternativeSweep_MissingKeyReturnsFalseEverywhere) {
+    VariantData d;
+
+    int64_t  i64 = 0;
+    uint64_t u64 = 0;
+    double   dbl = 0.0;
+    bool     b   = false;
+    std::string s;
+
+    EXPECT_FALSE(d.GetInt64("nope", i64));
+    EXPECT_FALSE(d.GetUInt64("nope", u64));
+    EXPECT_FALSE(d.GetDouble("nope", dbl));
+    EXPECT_FALSE(d.GetBoolean("nope", b));
+    EXPECT_FALSE(d.GetString("nope", s));
+    EXPECT_FALSE(d.GetInt64FromList("nope", 0, i64));
+    EXPECT_FALSE(d.GetUInt64FromList("nope", 0, u64));
+    EXPECT_FALSE(d.GetDoubleFromList("nope", 0, dbl));
+    EXPECT_FALSE(d.GetBooleanFromList("nope", 0, b));
+    EXPECT_FALSE(d.GetStringFromList("nope", 0, s));
+    EXPECT_EQ(nullptr, d.GetChild("nope"));
+    EXPECT_EQ(nullptr, d.GetChildFromList("nope", 0));
+}
+
 int main(int argc, char* argv[]) {
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();

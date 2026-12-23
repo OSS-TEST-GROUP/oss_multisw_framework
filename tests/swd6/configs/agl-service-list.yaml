@@ -1,0 +1,9 @@
+services:
+  - name: swd6_mmf_ext_agl
+    service_type: NORMAL
+    recovery_policy: MANUAL
+    is_enabled: true
+    mw_type: AGL
+    init_state: RUNNING
+    image: registry.obigo.com/oss/oss-mmf-ext-agl:latest
+    observe_only: true

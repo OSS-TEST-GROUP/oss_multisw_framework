@@ -231,6 +231,63 @@ TEST_F(MWServiceManagerTest, StopDoesNotThrow) {
     EXPECT_NO_THROW(mgr.Stop());
 }
 
+TEST_F(MWServiceManagerTest, LoadConfig_MissingNameBranch) {
+    MWServiceManager mgr;
+    const char* tmpFile = "/tmp/test_config_missing_name.yaml";
+    std::ofstream ofs(tmpFile);
+    ofs << "config_middleware:\n"
+        << "  - code: 1\n"
+        << "    exepath: /bin/true\n"; // missing name
+    ofs.close();
+
+    EXPECT_TRUE(mgr.LoadMWConfig(tmpFile));
+    std::remove(tmpFile);
+}
+
+TEST_F(MWServiceManagerTest, LoadConfig_MissingArgDefaultBranch) {
+    MWServiceManager mgr;
+    const char* tmpFile = "/tmp/test_config_missing_arg_default.yaml";
+    std::ofstream ofs(tmpFile);
+    ofs << "config_middleware:\n"
+        << "  - code: 1\n"
+        << "    name: svc1\n"
+        << "    exepath: /bin/true\n"
+        << "    args:\n"
+        << "      - arg_name: opt1\n"; // missing arg_default
+    ofs.close();
+
+    EXPECT_TRUE(mgr.LoadMWConfig(tmpFile));
+    std::remove(tmpFile);
+}
+
+TEST_F(MWServiceManagerTest, LoadConfig_ArgsNotSequence) {
+    MWServiceManager mgr;
+    const char* tmpFile = "/tmp/test_config_args_not_seq.yaml";
+    std::ofstream ofs(tmpFile);
+    ofs << "config_middleware:\n"
+        << "  - code: 1\n"
+        << "    name: svc1\n"
+        << "    exepath: /bin/true\n"
+        << "    args: not_a_sequence\n";
+    ofs.close();
+
+    EXPECT_TRUE(mgr.LoadMWConfig(tmpFile));
+    std::remove(tmpFile);
+}
+
+TEST_F(MWServiceManagerTest, LoadConfig_K3sModeExplicitFalse) {
+    MWServiceManager mgr;
+    const char* tmpFile = "/tmp/test_config_k3s_false.yaml";
+    std::ofstream ofs(tmpFile);
+    ofs << "lifecycle_mgr_config:\n"
+        << "  k3s_mode: false\n";
+    ofs.close();
+
+    EXPECT_TRUE(mgr.LoadMWConfig(tmpFile));
+    EXPECT_FALSE(mgr.IsK3sMode());
+    std::remove(tmpFile);
+}
+
 int main(int argc, char** argv) {
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();

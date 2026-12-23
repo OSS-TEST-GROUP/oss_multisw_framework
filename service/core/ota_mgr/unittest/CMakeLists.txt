@@ -29,6 +29,7 @@ add_executable(otam_main_tests
     test_otam_get_applist.cc
     test_otam_diagnostic_service.cc
     test_otam_server_service.cc
+    test_otam_server_api_client.cc
 )
 
 # Link the test executable to GTest, GMock, OtamMain library, and our mocks.

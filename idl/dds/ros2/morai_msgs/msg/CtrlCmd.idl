@@ -1,0 +1,21 @@
+#ifndef __morai_msgs__msg__CtrlCmd__idl__
+#define __morai_msgs__msg__CtrlCmd__idl__
+
+#include "std_msgs/msg/Header.idl"
+
+module morai_msgs {
+  module msg {
+    struct CtrlCmd {
+      std_msgs::msg::Header header;
+      int32 longl_cmd_type;
+      double accel;
+      double brake;
+      double front_steer;
+      double rear_steer;
+      double velocity;
+      double acceleration;
+    };
+  };
+};
+
+#endif

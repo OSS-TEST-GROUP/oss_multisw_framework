@@ -196,6 +196,41 @@ TEST_F(PolicyManagerTest, LoadPolicy_MissingCodeOrName_TC003) {
     std::filesystem::remove(tmp_yaml);
 }
 
+#ifdef DIAG_PROD_POLICY_FILE
+// 배포 정책의 otamanager(11) 규칙은 OtamError(0=SUCCEEDED, 1=FAILED) 와 맞아야 한다.
+// 1 을 PASS 로 두면 정상 기동 알림(err_code=0)이 항상 WARNING 이 된다(223 보드 실측 2026-12-12).
+TEST_F(PolicyManagerTest, ProdPolicy_OtaErrCodeZeroIsPass) {
+    ASSERT_TRUE(ins->LoadPolicy(DIAG_PROD_POLICY_FILE));
+
+    auto ota = ins->GetPolicy(11);
+    ASSERT_NE(ota, nullptr);
+    auto rules = ota->GetRules();
+    ASSERT_EQ(rules.size(), 2u);
+
+    EXPECT_EQ(rules[0].status, DiagInfoStatus::WARNING);
+    ASSERT_EQ(rules[0].conditions.size(), 1u);
+    EXPECT_EQ(rules[0].conditions[0], "NotifyOtaMgrInfo.err_code != 0");
+
+    EXPECT_EQ(rules[1].status, DiagInfoStatus::PASS);
+    ASSERT_EQ(rules[1].conditions.size(), 1u);
+    EXPECT_EQ(rules[1].conditions[0], "NotifyOtaMgrInfo.err_code = 0");
+}
+
+// adswmanager(12) 는 NotifyAdswStatus(1, ...) 가 정상이다. PASS 메시지도 ADSW 것이어야 한다.
+TEST_F(PolicyManagerTest, ProdPolicy_AdswStatusOneIsPass) {
+    ASSERT_TRUE(ins->LoadPolicy(DIAG_PROD_POLICY_FILE));
+
+    auto adsw = ins->GetPolicy(12);
+    ASSERT_NE(adsw, nullptr);
+    auto rules = adsw->GetRules();
+    ASSERT_EQ(rules.size(), 2u);
+
+    EXPECT_EQ(rules[1].status, DiagInfoStatus::PASS);
+    EXPECT_EQ(rules[1].conditions[0], "AdswServiceStatus.status_code = 1");
+    EXPECT_EQ(rules[1].message, "ADSW manager service success.");
+}
+#endif
+
 int main(int argc, char* argv[]) {
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();

@@ -15,6 +15,17 @@
 export LD_LIBRARY_PATH=/oss/lib
 export SAVED_REGISTRY_BACKUP=${SAVED_REGISTRY_BACKUP:-/oss/bin/config}
 
+# 호스트 설정 디렉토리(서비스 목록 /config · 도메인 override · /var/lib/oss-workload)를 쓸 수 있게 맞춘다.
+# 없는 것만 만든다(docker.sock 경유, 실패는 무시). 도메인 파일 선택보다 먼저 돈다. 근거는 스크립트 헤더.
+[ -x /oss/install-host-dirs.sh ] && /oss/install-host-dirs.sh || true
+
+# 도메인 파일: /mmf-config-host/domain.env — 이미지 기본값, 호스트 /opt/mmf/config 를 붙이면 호스트 파일.
+# domain_agent·adsw_manager 가 MMF_DOMAIN_ENV_FILE 로 읽는다 (근거는 select-domain-file.sh 헤더).
+if [ -f /oss/select-domain-file.sh ]; then
+  . /oss/select-domain-file.sh
+  select_domain_file
+fi
+
 # Source ROS2 Humble setup
 source /opt/ros/humble/setup.bash
 
@@ -75,13 +86,37 @@ else
   echo "[ros2_entrypoint] WARN: /oss/bin/domain_agent not found, skipping" >&2
 fi
 
-# Start rosbridge_server in background
-ros2 launch rosbridge_server rosbridge_websocket_launch.xml &
+# rosbridge_server — 죽으면 다시 띄운다. rosbridge 2.0.8 은 클라이언트가 끊길 때 spin 스레드가
+# InvalidHandle 로 죽고도 프로세스는 남아 연결만 받고 메시지를 못 나른다(151 실측 2026-10-28).
+# rosbridge_guard/sitecustomize.py 가 그때 rosbridge 프로세스를 끝낸다. launch 는 rosapi 가
+# 남아 있어 끝나지 않으므로, rosbridge 가 한 번 떴다가 사라지면 launch 를 내리고 새로 띄운다.
+( while true; do
+    PYTHONPATH="/oss/rosbridge_guard${PYTHONPATH:+:$PYTHONPATH}" \
+      ros2 launch rosbridge_server rosbridge_websocket_launch.xml &
+    lp=$!; seen=0
+    while kill -0 "$lp" 2>/dev/null; do
+      sleep 3
+      if pgrep -f "lib/rosbridge_server/rosbridge_websocket" >/dev/null; then
+        seen=1
+      elif [ "$seen" = 1 ]; then
+        echo "[ros2_entrypoint] rosbridge 가 죽었다 — launch 를 내리고 재기동"
+        kill -INT "$lp"; sleep 5; kill -KILL "$lp" 2>/dev/null
+        pkill -f "lib/rosapi/rosapi_node" 2>/dev/null
+        break
+      fi
+    done
+    wait "$lp"
+    echo "[ros2_entrypoint] rosbridge launch exited rc=$? — 2 초 뒤 재기동"
+    sleep 2
+  done ) &
 
 # Start main application
 # 호스트에 oss-domain-apply 설치 (docker.sock 경유, 실패는 무시).
 # 도메인 변경 반영은 호스트에서 돌아야 하고, 이미지에만 담으면 재플래싱까지 미뤄진다.
 # 자세한 근거는 install-domain-apply.sh 헤더 참조.
 [ -x /oss/install-domain-apply.sh ] && /oss/install-domain-apply.sh /oss/host-install || true
+# 차량 k3s/argocd-agent 설치 번들을 호스트 /opt/mmf/k3s 로 복사 (실행은 운영자가 호스트에서).
+# 자세한 근거는 install-k3s-bundle.sh 헤더 참조.
+[ -x /oss/install-k3s-bundle.sh ] && /oss/install-k3s-bundle.sh /oss/host-install/k3s || true
 
 exec /oss/bin/adsw_manager

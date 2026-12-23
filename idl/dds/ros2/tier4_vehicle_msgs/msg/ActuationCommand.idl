@@ -1,0 +1,14 @@
+#ifndef __tier4_vehicle_msgs__msg__ActuationCommand__idl__
+#define __tier4_vehicle_msgs__msg__ActuationCommand__idl__
+
+module tier4_vehicle_msgs {
+  module msg {
+    struct ActuationCommand {
+      double accel_cmd;
+      double brake_cmd;
+      double steer_cmd;
+    };
+  };
+};
+
+#endif

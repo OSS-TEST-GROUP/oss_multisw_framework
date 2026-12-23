@@ -11,6 +11,7 @@ add_executable(${PROJECT_NAME}
     OtacManagerServiceTest.cpp
     OtacMainTest.cpp
     ${GENERATED_OTA_FILES}
+    ${GENERATED_COMMON_FILES}
 )
 
 target_link_libraries(${PROJECT_NAME} PRIVATE

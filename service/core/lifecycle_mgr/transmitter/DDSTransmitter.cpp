@@ -73,10 +73,7 @@ bool DDSTransmitter::Initialize(){
     }
 
     message_queue_ = std::make_shared<MessageQueue>(this);
-
-    if (message_queue_ != nullptr){
-        message_queue_->Start();
-    }
+    message_queue_->Start();
 
     return true;    
 }

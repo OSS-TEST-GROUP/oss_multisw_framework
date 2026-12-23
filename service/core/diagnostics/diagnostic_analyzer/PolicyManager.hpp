@@ -16,7 +16,7 @@ namespace diagnostic_manager {
 
 class PolicyManager {
 public:
-    bool Initialize();
+    virtual bool Initialize();
 
     bool LoadAllPolicy(const std::string& path);
     bool LoadPolicy(const std::string& filepath);

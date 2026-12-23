@@ -1,0 +1,56 @@
+# "k3s 우선 · docker 대체" 규약의 Pod 쪽 — Deployment 하나짜리 kustomization 에 components 로 넣는다.
+#
+# 하는 일 (모든 Deployment 의 첫 컨테이너에):
+#   - guard.sh 를 /opt/oss-workload/guard.sh 로 마운트 (ConfigMap oss-workload-guard — 각 앱 kustomization 이
+#     <앱>-workload-guard 로 이름을 바꾼다. 같은 namespace 앱끼리 ConfigMap 을 공유하지 않게)
+#   - 호스트 /var/lib/oss-workload 를 같은 경로로 마운트 (잠금·대체 정보. 디스크라 재부팅해도 남는다)
+#   - OSS_WORKLOAD = Pod 라벨 app.kubernetes.io/name, OSS_WORKLOAD_IMAGE = 이 컨테이너의 이미지
+#     (digest 가 반영된 값 — 각 앱 kustomization 의 replacements 가 채운다)
+# 각 Deployment 는 명령을 `guard.sh <원래 명령>` 으로 감싸기만 하면 된다. 규약 설명은 guard.sh 머리.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+configMapGenerator:
+  - name: oss-workload-guard
+    files:
+      - guard.sh
+patches:
+  - target:
+      kind: Deployment
+    patch: |-
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: oss-workload
+          hostPath:
+            path: /var/lib/oss-workload
+            type: DirectoryOrCreate
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: oss-workload-guard
+          configMap:
+            name: oss-workload-guard
+            defaultMode: 0755
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value:
+          name: oss-workload
+          mountPath: /var/lib/oss-workload
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value:
+          name: oss-workload-guard
+          mountPath: /opt/oss-workload/guard.sh
+          subPath: guard.sh
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: OSS_WORKLOAD
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.labels['app.kubernetes.io/name']
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: OSS_WORKLOAD_IMAGE
+          value: "(replacements 가 채운다)"

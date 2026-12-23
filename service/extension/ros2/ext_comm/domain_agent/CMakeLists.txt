@@ -21,3 +21,8 @@ install(DIRECTORY
     ${CMAKE_SOURCE_DIR}/idl/std_msgs
     DESTINATION bin/idl
 )
+
+option(BUILD_UNITTEST "Build unit tests" OFF)
+if (BUILD_UNITTEST)
+  add_subdirectory(unittest)
+endif()

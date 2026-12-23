@@ -1,0 +1,11 @@
+version: 0.1
+specs:
+  - containers:
+      - name: swd6_mmf_core
+        image: "registry.obigo.com/oss/oss-mmf-core:latest"
+        container-type: "docker"
+        observe_only: true
+      - name: swd6_mmf_ext_ros2
+        image: "registry.obigo.com/oss/oss-mmf-ext-ros2:latest"
+        container-type: "docker"
+        observe_only: true

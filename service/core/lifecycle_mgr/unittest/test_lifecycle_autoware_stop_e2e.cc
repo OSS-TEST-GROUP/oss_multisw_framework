@@ -113,6 +113,8 @@ public:
         return DDSMessageEndPoint::Initialize(participant_, publisher_, nullptr);
     }
 
+    bool WaitForMatch(int timeout_sec) { return E2EWaitWriterMatched(writer_, timeout_sec); }
+
 private:
     int domain_id_;
 
@@ -144,10 +146,19 @@ public:
     static pid_t adsw_pid_;
     static bool node_started_ok_;
     static bool node_stopped_ok_;
+    // `ros2 node list` output at the moment the stop was observed. TC003
+    // asserts on this snapshot so it checks exactly what TC002 observed.
+    static std::string node_list_at_stop_;
+    // The node did not come back during kStayStoppedSec after the operator
+    // stop, despite recovery: ALWAYS (TC005).
+    static bool node_stayed_stopped_;
+    static constexpr int kStayStoppedSec = 10;
 
     static void SetUpTestSuite() {
         node_started_ok_ = false;
         node_stopped_ok_ = false;
+        node_list_at_stop_.clear();
+        node_stayed_stopped_ = false;
 
         // Fast-skip: check docker, mock image, and MMF binaries before any
         // blocking I/O. This exits in <1s on machines without prerequisites.
@@ -245,6 +256,7 @@ public:
             setenv("LD_LIBRARY_PATH", ld_path.c_str(), 1);
             setenv("FASTDDS_DEFAULT_PROFILES_FILE", fastdds_profile.c_str(), 1);
             setenv("ROS_DOMAIN_ID", domain_str.c_str(), 1);
+            E2EApplyChildRuntimeEnv();
             execl(MmfLfBin().c_str(), "lifecycle_mgr", nullptr);
             _exit(127);
         }
@@ -256,6 +268,7 @@ public:
             setenv("LD_LIBRARY_PATH", ld_path.c_str(), 1);
             setenv("FASTDDS_DEFAULT_PROFILES_FILE", fastdds_profile.c_str(), 1);
             setenv("ROS_DOMAIN_ID", domain_str.c_str(), 1);
+            E2EApplyChildRuntimeEnv();
             execl(MmfAdswBin().c_str(), "adsw_manager", nullptr);
             _exit(127);
         }
@@ -278,10 +291,11 @@ public:
         //    ctrl/StopService topic. lifecycle_mgr relays it as a trusted
         //    StopServiceRequest to adsw_manager (bypassing the phantom guard).
         //    We intentionally keep lifecycle_mgr running so it can relay.
-        //    Note: ALWAYS recovery policy means lifecycle_mgr will issue a new
-        //    StartServiceRequest ~5s after the stop. TC001-TC004 are checking
-        //    that the stop was processed; we verify node disappearance within 5s,
-        //    which is before recovery fires.
+        //    The service is configured recovery: ALWAYS. An operator stop must
+        //    still be honoured — lifecycle_mgr marks the service and skips the
+        //    automatic restart (before the fix it re-issued StartServiceRequest
+        //    within the same second, so the node was gone for only ~1-2s and
+        //    TC002/TC003 raced it on loaded CI hosts — IntegrationTest #57/#58).
         //
         //    The publisher uses the per-run domain so it reaches our isolated
         //    lifecycle_mgr (on domain N) rather than the production stack.
@@ -290,7 +304,10 @@ public:
             ADD_FAILURE() << "Failed to initialize DDS publisher for CtrlStopServiceRequest";
             return;
         }
-        std::this_thread::sleep_for(std::chrono::seconds(3)); // DDS discovery
+        if (!stop_pub->WaitForMatch(15)) {
+            ADD_FAILURE() << "StopRequestPublisher did not match lifecycle_mgr's reader within 15s";
+            return;
+        }
 
         stop_pub->Send("logging_demo_main");
         std::this_thread::sleep_for(std::chrono::seconds(1)); // Allow delivery and processing
@@ -300,9 +317,22 @@ public:
             std::string out = ExecShell(
                 std::string("docker exec ") + AUTOWARE_CONTAINER + " bash -c "
                 "'source /opt/ros/humble/setup.bash 2>/dev/null && ros2 node list 2>/dev/null'");
+            node_list_at_stop_ = out;
             return out.find("/logger_usage_demo") == std::string::npos
                 && out.find("/logger_config") == std::string::npos;
         }, 5);
+
+        // Phase 3: the stopped node must stay stopped (recovery: ALWAYS must
+        // not undo an operator stop).
+        if (node_stopped_ok_) {
+            bool came_back = WaitForCondition([&]() {
+                std::string out = ExecShell(
+                    std::string("docker exec ") + AUTOWARE_CONTAINER + " bash -c "
+                    "'source /opt/ros/humble/setup.bash 2>/dev/null && ros2 node list 2>/dev/null'");
+                return out.find("/logger_usage_demo") != std::string::npos;
+            }, kStayStoppedSec);
+            node_stayed_stopped_ = !came_back;
+        }
 
         stop_pub->Cleanup();
     }
@@ -322,6 +352,8 @@ pid_t L3AutowareStopE2ETest::lifecycle_pid_ = -1;
 pid_t L3AutowareStopE2ETest::adsw_pid_ = -1;
 bool L3AutowareStopE2ETest::node_started_ok_ = false;
 bool L3AutowareStopE2ETest::node_stopped_ok_ = false;
+std::string L3AutowareStopE2ETest::node_list_at_stop_;
+bool L3AutowareStopE2ETest::node_stayed_stopped_ = false;
 
 // AC1: node was running before stop request
 TEST_F(L3AutowareStopE2ETest, TC001_NodeWasRunningBeforeStop) {
@@ -338,12 +370,11 @@ TEST_F(L3AutowareStopE2ETest, TC002_NodeStoppedAfterStopRequest) {
         << "Check ROSServiceController::StopService command construction.";
 }
 
-// AC4+AC5: node is gone from ros2 node list
+// AC4+AC5: node is gone from ros2 node list (snapshot taken when the stop was
+// observed — see node_list_at_stop_)
 TEST_F(L3AutowareStopE2ETest, TC003_NodeGoneFromRos2NodeList) {
     ASSERT_TRUE(node_stopped_ok_) << "Node was not stopped";
-    std::string out = ExecShell(
-        std::string("docker exec ") + AUTOWARE_CONTAINER + " bash -c "
-        "'source /opt/ros/humble/setup.bash 2>/dev/null && ros2 node list 2>/dev/null'");
+    const std::string& out = node_list_at_stop_;
     EXPECT_EQ(out.find("/logger_usage_demo"), std::string::npos)
         << "/logger_usage_demo should be gone from ros2 node list, got: " << out;
     EXPECT_EQ(out.find("/logger_config"), std::string::npos)
@@ -355,6 +386,15 @@ TEST_F(L3AutowareStopE2ETest, TC004_StopSequenceCompletedWithinTimeout) {
     ASSERT_TRUE(node_started_ok_) << "Phase 1 prerequisite failed";
     ASSERT_TRUE(node_stopped_ok_)
         << "Stop sequence did not complete within 5s timeout";
+}
+
+// An operator stop is not undone by recovery: ALWAYS.
+TEST_F(L3AutowareStopE2ETest, TC005_NodeNotRestartedAfterOperatorStop) {
+    ASSERT_TRUE(node_stopped_ok_) << "Node was not stopped";
+    EXPECT_TRUE(node_stayed_stopped_)
+        << "/logger_usage_demo came back within " << kStayStoppedSec
+        << "s after ctrl/StopService — recovery: ALWAYS restarted an operator-stopped service. "
+        << "Check StateManager::ProcessServiceHandling stop_requested gating.";
 }
 
 } // namespace

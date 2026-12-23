@@ -578,7 +578,13 @@ DDSProvider::DDSProvider()
     // Copying the constant into a local loses that identity, so the profile loaded from
     // FASTDDS_DEFAULT_PROFILES_FILE was silently dropped for this participant -- transport,
     // data sharing AND type propagation. get_default_participant_qos() (line 306) returns
-    // that same profile-populated QoS, so copying THAT is safe.
+    // that same profile-populated QoS -- but only once load_profiles() has run (below).
+    // load_profiles() FIRST: get_default_participant_qos() does not read the XML file itself --
+    // only create_participant() and friends call load_profiles() (Fast DDS 3.2.2,
+    // DomainParticipantFactory.cpp:158/306/472). Without it this returns the built-in default
+    // (SHM on). Measured on 151, 2026-11-21: OtaManager/diagnostics/viss-server showed
+    // dds.shm.* threads until this call was added.
+    DomainParticipantFactory::get_instance()->load_profiles();
     DomainParticipantQos pqos = DomainParticipantFactory::get_instance()->get_default_participant_qos();
     pqos.name("VISS_Participant");
     // ★ DO NOT PROPAGATE TypeObject -- the floor under the XML profile.

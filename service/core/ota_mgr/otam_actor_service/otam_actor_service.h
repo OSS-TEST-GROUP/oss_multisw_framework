@@ -90,6 +90,15 @@ class OtamActorService: public OtamService {
    * @brief Handle SetAppUpdateSettings request
    * @param msg SetAppUpdateSettings message
    */
+  /**
+   * @brief Handle a runtime OTA server endpoint/credential injection
+   *        (ota_monitor → Manager). Applies it to OtamServerService, which
+   *        persists it and re-authenticates, then answers with a result code
+   *        only — the token is never echoed back.
+   */
+  void OnSetOtaServerConfigReceived(
+      const otamanager::SetOtaServerConfig& msg);
+
   void OnSetAppUpdateSettingsReceived(
       const otamanager::SetAppUpdateSettings& msg);
 
@@ -153,6 +162,22 @@ class OtamActorService: public OtamService {
   int GetLifecycleRequestCount() const { return lifecycle_request_count_.load(); }
 
   /**
+   * @brief Test hook: join background notification threads started so far
+   *        (without setting stopping_, so each finishes its normal course).
+   *
+   * A successful update spawns a thread that later calls
+   * NotifyAppUpdateStatus(). Without waiting for it, that call lands in the
+   * NEXT test case and trips its strict expectations.
+   */
+  void WaitForNotifyThreadsForTest();
+
+  /**
+   * @brief Test hook: how long the background thread keeps polling a pending
+   *        ("None"/"Running") sync before giving up. Default 60 s.
+   */
+  void SetNotifyTimeoutForTest(std::chrono::milliseconds timeout) { notify_timeout_ = timeout; }
+
+  /**
    * @brief Callback for SetServiceModeResponse
    * @param msg SetServiceModeResponse message
    */
@@ -178,6 +203,8 @@ class OtamActorService: public OtamService {
    * @param id Request ID
    * @param code Return code
    */
+  void PublishSetOtaServerConfigResponse(int32_t id, ReturnValue code);
+
   void PublishSetAppUpdateSettingsResponse(
       int32_t id,
       ReturnValue code);
@@ -201,11 +228,13 @@ class OtamActorService: public OtamService {
    * @param id Request ID
    * @param app_name Application name
    * @param code Return code
+   * @param restore_normal_mode When true and code == FAIL, restores lifecycle NORMAL mode
    */
   void PublishSetAppUpdateResponse(
       int32_t id,
       const std::string& app_name,
-      ReturnValue code);
+      ReturnValue code,
+      bool restore_normal_mode = true);
 
  private:
   /**
@@ -219,12 +248,17 @@ class OtamActorService: public OtamService {
     bool service_mode_pending;  // Flag indicating if waiting for SetServiceModeResponse
 
     PendingUpdateRequest(int32_t id, const std::string& name)
-        : msg_id(id), app_name(name), service_mode_pending(true) {
+        : msg_id(id), app_name(name), service_mode_pending(false) {
       pending_info.insert("Vehicle.LowVoltageSystemState");
       pending_info.insert("Vehicle.Speed");
       pending_info.insert("Vehicle.Powertrain.TractionBattery.StateOfCharge.Current");
     }
   };
+
+  /**
+   * @brief Validate collected VISS vehicle stop and battery SoC preconditions.
+   */
+  bool ValidateVehicleConditions(const PendingUpdateRequest& request, std::string& err_msg) const;
 
   /**
    * @brief Pointer to OtamServerService for backend operations
@@ -272,6 +306,13 @@ class OtamActorService: public OtamService {
   std::atomic<bool> stopping_{false};
 
   /**
+   * @brief Upper bound for polling a pending sync after SetAppUpdate.
+   *        Pull model (hub → vehicle argocd-agent) took ~11 s on the 223 board
+   *        (2026-12-15), longer than the old fixed 10 s.
+   */
+  std::chrono::milliseconds notify_timeout_{std::chrono::seconds(60)};
+
+  /**
    * @brief Mutex to protect notify_threads_
    */
   std::mutex notify_threads_mutex_;
@@ -282,6 +323,11 @@ class OtamActorService: public OtamService {
   static constexpr const char* kTopicGetAppUpdateSettingsResponse =
       "/mmf/otamanager/otaactor_service/"
       "GetAppUpdateSettingsResponse";
+  static constexpr const char* kTopicSetOtaServerConfig =
+      "/mmf/otamanager/otaactor_service/SetOtaServerConfig";
+  static constexpr const char* kTopicSetOtaServerConfigResponse =
+      "/mmf/otamanager/otaactor_service/"
+      "SetOtaServerConfigResponse";
   static constexpr const char* kTopicSetAppUpdateSettings =
       "/mmf/otamanager/otaactor_service/SetAppUpdateSettings";
   static constexpr const char* kTopicSetAppUpdateSettingsResponse =
@@ -387,6 +433,17 @@ class OtamActorService: public OtamService {
         OtamActorService* service_;
   };
   std::shared_ptr<GetAppUpdateSettingsListener> get_app_update_settings_listener_;
+
+  class SetOtaServerConfigListener : public eprosima::fastdds::dds::DataReaderListener {
+    public:
+        SetOtaServerConfigListener(OtamActorService* service) : service_(service) {}
+
+        void on_data_available(eprosima::fastdds::dds::DataReader* reader) override;
+
+    private:
+        OtamActorService* service_;
+  };
+  std::shared_ptr<SetOtaServerConfigListener> set_ota_server_config_listener_;
 
   class SetAppUpdateSettingsListener : public eprosima::fastdds::dds::DataReaderListener {
     public:

@@ -21,8 +21,8 @@ public:
             std::shared_ptr<DiagInfoRegistry> diag_info_registry);
     virtual ~DiagnosticAnalyzer();
 
-    bool Initialize();
-    void Finalize();
+    virtual bool Initialize();
+    virtual void Finalize();
 
     std::vector<std::shared_ptr<DiagInfo>> AnalyzeAll();
     std::vector<std::shared_ptr<DiagInfo>> Analyze(std::shared_ptr<DiagPolicy> diag_policy);

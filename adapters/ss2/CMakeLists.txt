@@ -77,9 +77,7 @@ if(NOT EXISTS "${SS2_IDL_DIR}/EgoState.idl")
 endif()
 set(SS2_IDL_SRCS
     "${SS2_IDL_DIR}/EgoState.idl"
-    "${SS2_IDL_DIR}/VehicleControl.idl"
-    # Stage 3: real Autoware's control command comes IN as this one.
-    "${SS2_IDL_DIR}/ControlTarget.idl")
+    "${SS2_IDL_DIR}/VehicleControl.idl")
 foreach(idl IN LISTS SS2_IDL_SRCS)
     if(NOT EXISTS "${idl}")
         message(FATAL_ERROR
@@ -152,47 +150,11 @@ target_include_directories(ss2_control_bridge PRIVATE
 target_link_libraries(ss2_control_bridge ${SS2_FASTDDS_TARGET} fastcdr)
 ament_target_dependencies(ss2_control_bridge rclcpp autoware_control_msgs autoware_vehicle_msgs)
 
-# Stage 3 (B-full): REAL Autoware's control command -> canonical ControlTarget, for the
-# vECU in the vehicle_interface seat. Autoware-side rather than SS_v2-side, so the name
-# does not carry the ss2_ prefix; it lives in this package only because it needs exactly
-# the Fast DDS + fastddsgen setup above, which is the fiddly part.
-add_executable(aw_control_target_bridge src/aw_control_target_bridge.cpp ${SS2_GENERATED_SRCS})
-target_include_directories(aw_control_target_bridge PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${SS2_GEN_DIR}")
-target_link_libraries(aw_control_target_bridge ${SS2_FASTDDS_TARGET} fastcdr)
-ament_target_dependencies(aw_control_target_bridge
-    rclcpp autoware_control_msgs autoware_vehicle_msgs)
-
-# Stage 3 (B-full): REAL Autoware's ADAPI vehicle state -> canonical EgoState, so a
-# developer ECU can run against real Autoware without a simulator adapter. Stand-in for the
-# plant's own state source (MORAI / SS_v2) -- see the note in aw_state_mapping.hpp.
-add_executable(aw_ego_state_bridge src/aw_ego_state_bridge.cpp ${SS2_GENERATED_SRCS})
-target_include_directories(aw_ego_state_bridge PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${SS2_GEN_DIR}")
-target_link_libraries(aw_ego_state_bridge ${SS2_FASTDDS_TARGET} fastcdr)
-ament_target_dependencies(aw_ego_state_bridge rclcpp autoware_adapi_v1_msgs)
-
-# Stage 3 (B-full): the RETURN half of the vehicle_interface seat -- canonical EgoState
-# out to Autoware's /vehicle/status/*. Needed by BOTH real configurations (MORAI and
-# Web.Auto), because in both of them Autoware's own simple_planning_simulator is off and
-# nothing else feeds those 25 internal subscriptions.
-# See docs/sils/sils-integration-topology.md §3.
-add_executable(aw_vehicle_status_bridge src/aw_vehicle_status_bridge.cpp ${SS2_GENERATED_SRCS})
-target_include_directories(aw_vehicle_status_bridge PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${SS2_GEN_DIR}")
-target_link_libraries(aw_vehicle_status_bridge ${SS2_FASTDDS_TARGET} fastcdr)
-ament_target_dependencies(aw_vehicle_status_bridge rclcpp autoware_vehicle_msgs)
-
 # Stage 3 (B-full): the OTHER half of what simple_planning_simulator was doing. Turning
 # that simulator off does not only remove /vehicle/status/* -- in full_motion mode it is
 # also the sole publisher of /localization/{kinematic_state,acceleration}, and
 # obigo_launch/launch/planning_simulator.launch.xml hardcodes launch_localization=false, so
-# nothing else fills them. Separate process from aw_vehicle_status_bridge because it is
-# CONDITIONAL (planning_simulation mode only) while /vehicle/status/* is universal -- and
-# because they must fail independently. See the header comment in the .cpp.
+# nothing else fills them.
 add_executable(aw_localization_bridge src/aw_localization_bridge.cpp ${SS2_GENERATED_SRCS})
 target_include_directories(aw_localization_bridge PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -200,8 +162,7 @@ target_include_directories(aw_localization_bridge PRIVATE
 target_link_libraries(aw_localization_bridge ${SS2_FASTDDS_TARGET} fastcdr)
 ament_target_dependencies(aw_localization_bridge rclcpp nav_msgs geometry_msgs tf2_ros)
 
-install(TARGETS ss2_ego_bridge ss2_control_bridge aw_control_target_bridge aw_ego_state_bridge
-                aw_vehicle_status_bridge aw_localization_bridge
+install(TARGETS ss2_ego_bridge ss2_control_bridge aw_localization_bridge
         DESTINATION lib/${PROJECT_NAME})
 
 ament_package()

@@ -308,6 +308,12 @@ void DDSTransport::start() {
     // applies it only when create_participant() is handed PARTICIPANT_QOS_DEFAULT BY ADDRESS
     // (3.2.2, DomainParticipantFactory.cpp:160). This participant was therefore running
     // without the transport / data-sharing settings the shipped profile intends.
+    // load_profiles() FIRST: get_default_participant_qos() does not read the XML file itself --
+    // only create_participant() and friends call load_profiles() (Fast DDS 3.2.2,
+    // DomainParticipantFactory.cpp:158/306/472). Without it this returns the built-in default
+    // (SHM on). Measured on 151, 2026-11-21: OtaManager/diagnostics/viss-server showed
+    // dds.shm.* threads until this call was added.
+    DomainParticipantFactory::get_instance()->load_profiles();
     DomainParticipantQos pqos = DomainParticipantFactory::get_instance()->get_default_participant_qos();
     pqos.name("viss_dds_transport");
     // ★ DO NOT PROPAGATE TypeObject. Cyclone participants on the same domain cannot ingest

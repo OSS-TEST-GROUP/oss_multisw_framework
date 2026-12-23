@@ -73,9 +73,10 @@ bool LifecycleManager::Initialize() {
             state_monitor_->UpdateServicesState(msg);
         }
     };
-    handlers.on_update_list = [this](lifecyclemgr::UpdateServiceListRequest* msg) {
+    handlers.on_update_list = [this](lifecyclemgr::UpdateServiceListRequest* msg,
+                                     const std::string& owner) {
         if (service_registry_) {
-            service_registry_->UpdateServiceList(msg);
+            service_registry_->UpdateServiceListFrom(msg, owner);
         }
     };
 
@@ -87,9 +88,9 @@ bool LifecycleManager::Initialize() {
         if (!service_registry_ || msg == nullptr) {
             return;
         }
-        auto& names  = msg->container_list();
-        auto& states = msg->container_state_list();
-        auto& exits  = msg->exit_code_list();
+        const auto& names  = msg->container_list();
+        const auto& states = msg->container_state_list();
+        const auto& exits  = msg->exit_code_list();
         const size_t n = names.size();
         bool any_changed = false;
         for (size_t i = 0; i < n; ++i) {

@@ -119,7 +119,7 @@
   <header>
     <div class="eyebrow">SiLS · libsils_vecu · 실 연동 (#1) — 요구사항</div>
     <h1>실 브리지 요구사항 — MORAI · Autoware 연동</h1>
-    <p class="lede">SiLS vECU를 <b>실제 MORAI(플랜트) + Autoware(인지·판단)</b>와 닫힌 루프로 연동하기 위한 요구사항. 정규 계약·vECU·판정·요구/시나리오는 <b>이미 완성</b> — 남은 일은 <b>"알려진 ROS2 메시지 ↔ 알려진 정규 계약" 번역 + 기동 배관</b>이다. 브리지 두 개가 몸통, 어디에도 안 속하는 <b>공통층(clock·interop·오케스트레이션)</b>이 소수.</p>
+    <p class="lede">SiLS vECU를 <b>실제 MORAI(플랜트) + Autoware(인지·판단)</b>와 닫힌 루프로 연동하기 위한 요구사항. <b>[2026-11-16 통합 완료]</b> 초안 당시 외부 프로세스로 구상했던 <b>BR-A(Autoware)와 BR-M(MORAI) 브리지 및 <code>ControlTarget.idl</code>은 현재 단일 <code>vehicle_interface</code> vECU 바이너리 내부로 통합 구현</b>되어 별도 브리지가 불필요하다(아래 §0의 점선 브리지 박스는 코드 내부 <code>AutowareFastDdsAdapter</code> + <code>MoraiBackend</code>로 내재화됨).</p>
     <div class="legend">
       <span class="lg"><span class="sw" style="background:var(--state)"></span>MORAI · 상태(외부)</span>
       <span class="lg"><span class="sw" style="background:var(--ctrl)"></span>타깃 · 브리지 · MMF</span>
@@ -208,7 +208,7 @@
           <text class="tt" x="466" y="393">trace</text>
           <path class="ln-faint" d="M600,437 H584" marker-end="url(#ah-faint)"/>
         </svg>
-        <figcaption>데이터 평면 — 닫힌 루프: MORAI 상태 → EgoState → vECU → VehicleControl → CtrlCmd → MORAI. #1 브리지(점선)만 새로 만든다.</figcaption>
+        <figcaption>데이터 평면 — 초기 브리지 요구 구상도. <b>[2026-11 통합 완료]</b> 위 점선 브리지 2종(MORAI↔DDS · Autoware↔DDS)은 현재 <code>vehicle_interface</code> 단일 바이너리 내부 <code>MoraiBackend</code> + <code>AutowareFastDdsAdapter</code>로 통합 구현됨.</figcaption>
       </figure>
 
       <div style="margin-top:20px">
@@ -237,10 +237,10 @@
       <table>
         <thead><tr><th>자산</th><th>위치</th><th>상태</th></tr></thead>
         <tbody>
-          <tr><td>정규 계약 IDL</td><td class="mono">idl/dds/sils/{EgoState,VehicleControl,ControlTarget}.idl</td><td class="ok">✅ 필드·단위·프레임 확정</td></tr>
-          <tr><td>vECU(VCU) 소비/발행</td><td class="mono">service/sils/vecu · 예제 vehicle-interface</td><td class="ok">✅ 상태+타깃 소비 → 통합 명령 발행</td></tr>
-          <tr><td>채널 토픽</td><td class="mono">sils/ego/state · autoware/control_target (in) · sils/ego/cmd (out)</td><td class="ok">✅ 채널맵 확정</td></tr>
-          <tr><td>판정 트레이스</td><td class="mono">vECU가 state_received / target_received / control_published emit</td><td class="ok">✅ 버스에 실 데이터만 얹으면 자동 판정</td></tr>
+          <tr><td>정규 계약 IDL</td><td class="mono">idl/dds/sils/{EgoState,VehicleControl}.idl <small>(Canonical/SS_v2용, ControlTarget 제거)</small></td><td class="ok">✅ 확정 (`vehicle_interface` 내장)</td></tr>
+          <tr><td>vECU(VCU) 단일 바이너리</td><td class="mono">service/sils/vecu · vehicle_interface</td><td class="ok">✅ Autoware 7 Sub/7 Pub 직결 + 4종 백엔드 완료 (112 PASS)</td></tr>
+          <tr><td>단독 Docker 패키징</td><td class="mono">runtime-mmf-sils-vecu (--sils-vecu-only)</td><td class="ok">✅ MMF core와 분리 패키징 완료</td></tr>
+          <tr><td>판정 트레이스</td><td class="mono">vECU JSONL 트레이스 + run_tests.sh</td><td class="ok">✅ 자동 판정 및 회귀 스위트 PASS</td></tr>
           <tr><td>요구·시나리오 판정</td><td class="mono">evaluate.py --requirements · import_openscenario.py</td><td class="ok">✅ (a)(b) 완료</td></tr>
         </tbody>
       </table>
@@ -351,15 +351,15 @@
   </section>
 
   <section>
-    <h2>7 · 범위 요약</h2>
+    <h2>7 · 범위 요약 (2026-11-16 통합 완료)</h2>
     <div class="card">
       <table>
-        <thead><tr><th>버킷</th><th>요구</th><th>규모</th></tr></thead>
+        <thead><tr><th>버킷</th><th>요구</th><th>상태</th></tr></thead>
         <tbody>
-          <tr><td><b>BR-M</b> MORAI 브리지</td><td>상태 IN + 명령 OUT 번역</td><td><span class="badge mid">중</span> (OUT 종방향 모드가 변수)</td></tr>
-          <tr><td><b>BR-A</b> Autoware 브리지</td><td>타깃 IN(거의 1:1) + 상태 피드백 경로</td><td><span class="badge rec">소~중</span></td></tr>
-          <tr><td><b>BR-C</b> 공통</td><td>clock 확인 + interop + 오케스트레이션</td><td><span class="badge rec">소</span> (BR-C-1은 리스크)</td></tr>
-          <tr><td class="mono" style="text-decoration:line-through;color:var(--faint)">계약·vECU·판정·요구·시나리오</td><td>—</td><td class="ok">✅ 완료</td></tr>
+          <tr><td><b>BR-M</b> MORAI 번역</td><td>상태 IN + 명령 OUT 번역</td><td><span class="badge rec">✅ 내장 구현 완료</span> (<code>MoraiBackend</code> — 실차량 필드·좌표 현장 검증 대기)</td></tr>
+          <tr><td><b>BR-A</b> Autoware 연동</td><td>타깃 IN + 상태 피드백</td><td><span class="badge rec">✅ 직결 통합 완료</span> (<code>AutowareFastDdsAdapter</code> — 외부 브리지·ControlTarget 제거)</td></tr>
+          <tr><td><b>BR-C</b> 공통</td><td>clock 확인 + interop + 패키징</td><td><span class="badge mid">부분 완료</span> (FastDDS·단독 이미지 ✅ / <b>BR-C-1</b> Sync API 확인 대기)</td></tr>
+          <tr><td class="mono">계약·vECU·안전코어·판정</td><td>—</td><td class="ok">✅ 완료 (<code>vehicle_interface</code> 112 checks PASS)</td></tr>
         </tbody>
       </table>
       <div class="rec-line"><b>두 브리지 + clock 확인 1 + interop/오케스트레이션 2 = #1 요구사항 닫힘.</b> 번역 대상(양쪽 메시지·정규 계약)이 다 확정돼 범위가 명확하며, <b>BR-C-1(MORAI 스텝 제어)만 먼저 답하면</b> 나머지는 순수 번역·배관이다.</div>
@@ -374,6 +374,6 @@
   </footer>
 </div>
 
-<div id="sils-doc-stamp" style="max-width:1100px;margin:2rem auto 1.5rem;padding:.75rem 1rem;border-left:3px solid #f0a800;background:rgba(240,168,0,.08);font:13px/1.6 system-ui,-apple-system,sans-serif;color:inherit;opacity:.9"><strong>이 HTML 은 손으로 만든 시각 요약이며 생성 스크립트가 없다 — 정본은 짝이 되는 <code>.md</code> 다.</strong> 내용이 충돌하면 <code>.md</code> 를 믿을 것. 기준 commit: <code>3c61230</code> · 정합성 점검 2026-08-04.</div>
+<div id="sils-doc-stamp" style="max-width:1100px;margin:2rem auto 1.5rem;padding:.75rem 1rem;border-left:3px solid #f0a800;background:rgba(240,168,0,.08);font:13px/1.6 system-ui,-apple-system,sans-serif;color:inherit;opacity:.9"><strong>이 HTML 은 손으로 만든 시각 요약이며 생성 스크립트가 없다 — 정본은 짝이 되는 <code>.md</code> 다.</strong> <code>vehicle_interface</code> 단일 vECU 내 <code>AutowareFastDdsAdapter</code> · <code>MoraiBackend</code> 통합 구현 반영 · 최종 점검 2026-11-16.</div>
 </body>
 </html>

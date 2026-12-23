@@ -1,0 +1,16 @@
+#ifndef __morai_msgs__msg__Lamps__idl__
+#define __morai_msgs__msg__Lamps__idl__
+
+#include "std_msgs/msg/Header.idl"
+
+module morai_msgs {
+  module msg {
+    struct Lamps {
+      std_msgs::msg::Header header;
+      int8 turn_signal;
+      int8 emergency_signal;
+    };
+  };
+};
+
+#endif

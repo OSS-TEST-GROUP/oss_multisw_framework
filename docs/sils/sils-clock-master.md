@@ -36,7 +36,7 @@ struct TickComplete { string run_id; unsigned long long tick_seq; string partici
 ```
 
 - **QoS**: 제어 평면은 `RELIABLE` + `KEEP_LAST(256)` — grant가 조용히 유실되지 않도록.
-- **도메인**: `VISS_DDS_DOMAIN_ID`(참가자와 동일). `run_id` = `SILS_RUN_ID`.
+- **도메인**: `SILS_DOMAIN_ID` (`DDS_DOMAIN_ID` → `ROS_DOMAIN_ID` → `0` 순 3단계 `ResolveDomainId()`, 참가자와 동일). `run_id` = `SILS_RUN_ID`.
 
 ---
 
@@ -59,15 +59,15 @@ tick i:
 
 ## 4. 실행 방법
 
-빌드하면 `bin/sils_clock_master` 실행 파일이 생긴다. 참가자들과 **같은 도메인**에서 백그라운드로:
+> **2026-11 빌드 참고**: 기본 `./build.sh --build-sils` 빌드 시 `vehicle_interface`와 함께 **`sils_clock_master`**(`SILS_BUILD_CLOCK_MASTER=ON` 기본)도 `core/bin/`에 함께 생성됩니다.
+
+`bin/sils_clock_master` 를 참가자들과 **같은 도메인**에서 백그라운드로 실행한다:
 
 ```bash
-export VISS_DDS_DOMAIN_ID=0 SILS_RUN_ID=vi SILS_CLOCK_MODE=lockstep
+export SILS_DOMAIN_ID=0 SILS_RUN_ID=vi SILS_CLOCK_MODE=lockstep
 
-bin/sils_clock_master --participants 3 --ticks 40 --dt-ms 100 --tick-interval-ms 100 &   # ① 시간 권위
-bin/vehicle_interface &            # ② 참가자 = vECU  (SILS_CLOCK_MODE=lockstep 이면 자동 참가)
-bin/sils_ego_source     --count 40 &
-bin/sils_control_source --count 40 &
+bin/sils_clock_master --participants 1 --ticks 40 --dt-ms 100 --tick-interval-ms 100 &   # ① 시간 권위
+SILS_BACKEND=inprocess bin/vehicle_interface &            # ② 참가자 = vECU (SILS_CLOCK_MODE=lockstep)
 wait
 ```
 
@@ -75,7 +75,7 @@ wait
 
 | 인자 | 기본 | 뜻 |
 |---|---|---|
-| `--participants N` | 1 | barrier가 기다릴 참가자 수. **lockstep 참가자 수와 정확히 일치**해야 함(위 예: vECU+소스2 = 3) |
+| `--participants N` | 1 | barrier가 기다릴 참가자 수. **lockstep 참가자 수와 정확히 일치**해야 함(예: `vehicle_interface` 단독=1, 외부 시뮬레이터 포함 시 N) |
 | `--ticks T` | 10 | 총 tick 수. 다 돌면 종료 |
 | `--dt-ms D` | 10 | tick당 sim_time 증가량(ms) |
 | `--tick-interval-ms I` | 0 | grant 사이 **최소 wall 시간**. 0=free-run(barrier 닫히는 즉시 다음). wall-clock 입력 소스가 tick에 걸치게 하려면 dt와 맞춰 설정 |
@@ -86,7 +86,7 @@ wait
 
 | env | 뜻 |
 |---|---|
-| `VISS_DDS_DOMAIN_ID` | run 도메인. 마스터·참가자 **동일**해야 grant/complete가 만남 |
+| `SILS_DOMAIN_ID` | run 도메인 (`SILS_DOMAIN_ID` → `DDS_DOMAIN_ID` → `ROS_DOMAIN_ID` → `0` 순 3단계 해석, 마스터·참가자 동일 필수) |
 | `SILS_RUN_ID` | trace 상관용 run 식별자 |
 | `SILS_CLOCK_MODE=lockstep` | **참가자 쪽** env — 이게 있어야 `LockstepClockSource`가 선택돼 barrier에 참가(없으면 wall-clock으로 돌아 마스터 무시) |
 

@@ -48,16 +48,14 @@ bool ParseDomainValue(const std::string& raw, int* out) {
     return true;
 }
 
-}  // namespace
-
-DomainRequest ParseDomainRequest(const std::string& payload) {
-    DomainRequest req;
-    bool have_dds = false, have_ros = false;
-
-    // 줄 단위로 자르고(주석은 줄 끝까지), 각 줄을 다시 `;`·공백으로 자른다.
-    // 개행만 허용하면 클라이언트마다 깨진다 — 실측: `ros2 topic pub` 으로 보낸
-    // 개행이 공백으로 접혀 "DDS_DOMAIN_ID=5 ROS_DOMAIN_ID=42" 한 줄이 되어 거부됐다.
-    // 포맷은 여전히 KEY=VALUE 쌍이고, 구분자만 관대하게 받는다.
+// payload 의 KEY=VALUE 쌍을 차례로 넘긴다. fn 이 false 를 돌려주면 멈춘다.
+//
+// 줄 단위로 자르고(주석은 줄 끝까지), 각 줄을 다시 `;`·공백으로 자른다.
+// 개행만 허용하면 클라이언트마다 깨진다 — 실측: `ros2 topic pub` 으로 보낸
+// 개행이 공백으로 접혀 "DDS_DOMAIN_ID=5 ROS_DOMAIN_ID=42" 한 줄이 되어 거부됐다.
+// 포맷은 여전히 KEY=VALUE 쌍이고, 구분자만 관대하게 받는다.
+template <typename Fn>
+void ForEachKeyValue(const std::string& payload, Fn fn) {
     std::istringstream lines(payload);
     std::string line;
     while (std::getline(lines, line)) {
@@ -71,23 +69,33 @@ DomainRequest ParseDomainRequest(const std::string& payload) {
         while (toks >> tok) {
             const auto eq = tok.find('=');
             if (eq == std::string::npos) continue;
-            const std::string key = Trim(tok.substr(0, eq));
-            const std::string val = tok.substr(eq + 1);
-            if (key == "DDS_DOMAIN_ID") {
-                if (!ParseDomainValue(val, &req.dds)) {
-                    req.error = "DDS_DOMAIN_ID 값이 0~232 정수가 아님";
-                    return req;
-                }
-                have_dds = true;
-            } else if (key == "ROS_DOMAIN_ID") {
-                if (!ParseDomainValue(val, &req.ros)) {
-                    req.error = "ROS_DOMAIN_ID 값이 0~232 정수가 아님";
-                    return req;
-                }
-                have_ros = true;
-            }
+            if (!fn(Trim(tok.substr(0, eq)), tok.substr(eq + 1))) return;
         }
     }
+}
+
+}  // namespace
+
+DomainRequest ParseDomainRequest(const std::string& payload) {
+    DomainRequest req;
+    bool have_dds = false, have_ros = false;
+    ForEachKeyValue(payload, [&](const std::string& key, const std::string& val) {
+        if (key == "DDS_DOMAIN_ID") {
+            if (!ParseDomainValue(val, &req.dds)) {
+                req.error = "DDS_DOMAIN_ID 값이 0~232 정수가 아님";
+                return false;
+            }
+            have_dds = true;
+        } else if (key == "ROS_DOMAIN_ID") {
+            if (!ParseDomainValue(val, &req.ros)) {
+                req.error = "ROS_DOMAIN_ID 값이 0~232 정수가 아님";
+                return false;
+            }
+            have_ros = true;
+        }
+        return true;
+    });
+    if (!req.error.empty()) return req;
     if (!have_dds || !have_ros) {
         req.error = "DDS_DOMAIN_ID / ROS_DOMAIN_ID 두 키가 모두 필요함(부분 갱신 미지원)";
         return req;
@@ -96,17 +104,47 @@ DomainRequest ParseDomainRequest(const std::string& payload) {
     return req;
 }
 
-std::string RenderDomainEnv(int dds, int ros) {
+WorkloadModeRequest ParseWorkloadModeRequest(const std::string& payload) {
+    WorkloadModeRequest req;
+    ForEachKeyValue(payload, [&](const std::string& key, const std::string& val) {
+        if (key != "OSS_WORKLOAD_MODE") return true;
+        req.present = true;
+        req.mode = Trim(val);
+        req.ok = req.mode == "k3s" || req.mode == "docker";
+        if (!req.ok) req.error = "OSS_WORKLOAD_MODE 값이 k3s|docker 가 아님: '" + req.mode + "'";
+        return false;
+    });
+    return req;
+}
+
+std::string RenderDomainEnv(int dds, int ros, const std::string& mode) {
     std::ostringstream out;
-    out << "# hmi_launcher Settings 가 관리하는 MMF 도메인 (두 평면).\n"
+    out << "# hmi_launcher Settings 가 관리하는 MMF 도메인 (두 평면) + 워크로드 실행 모드.\n"
         << "# 이 파일은 domain_agent 가 원격(HMI 보드)의 요청을 받아 갱신한다.\n"
-        << "# 변경은 각 서비스 재기동(컨테이너 재생성) 시 반영된다.\n"
         << "#\n"
-        << "# DDS_DOMAIN_ID  : 순수 Fast-DDS 버스 — ota/lifecycle/diagnostics/adsw.\n"
-        << "# ROS_DOMAIN_ID  : ROS2(rmw) — rviz2/Autoware/rosbridge.\n"
+        << "# DDS_DOMAIN_ID     : 순수 Fast-DDS 버스 — ota/lifecycle/diagnostics/adsw.\n"
+        << "# ROS_DOMAIN_ID     : ROS2(rmw) — rviz2/Autoware/rosbridge.\n"
+        << "#                     도메인 변경은 컨테이너 재생성 시 반영된다(oss-domain-apply).\n"
+        << "# OSS_WORKLOAD_MODE : k3s | docker — adsw_manager 가 매 주기 읽는다(재생성 없음).\n"
+        << "#                     없으면 보드 환경 > 서비스 목록 > docker.\n"
         << "DDS_DOMAIN_ID=" << dds << "\n"
         << "ROS_DOMAIN_ID=" << ros << "\n";
+    if (!mode.empty()) out << "OSS_WORKLOAD_MODE=" << mode << "\n";
     return out.str();
+}
+
+std::string MergeDomainEnv(const std::string& current, const DomainRequest* domain,
+                           const std::string* mode, int fallback_dds, int fallback_ros) {
+    const DomainRequest cur = ParseDomainRequest(current);
+    const WorkloadModeRequest cur_mode = ParseWorkloadModeRequest(current);
+    int dds = cur.ok ? cur.dds : fallback_dds;
+    int ros = cur.ok ? cur.ros : fallback_ros;
+    if (domain != nullptr) {
+        dds = domain->dds;
+        ros = domain->ros;
+    }
+    const std::string m = mode != nullptr ? *mode : (cur_mode.ok ? cur_mode.mode : "");
+    return RenderDomainEnv(dds, ros, m);
 }
 
 bool WriteFileAtomic(const std::string& path, const std::string& body, std::string* err) {
@@ -255,6 +293,14 @@ void DomainSetListener::on_data_available(DataReader* reader) {
 
 bool DomainAgent::Initialize(const std::string& idl_root, const std::string& env_path) {
     env_path_ = env_path;
+    // 옛 모드 파일(2026-10-27 한 날만 쓰던 위치) — 상태 보고에서만 읽는다(MMF_WORKLOAD_ENV_FILE)
+    if (const char* w = std::getenv("MMF_WORKLOAD_ENV_FILE"); w && *w) {
+        workload_path_ = w;
+    } else {
+        const auto slash = env_path_.rfind('/');
+        workload_path_ = (slash == std::string::npos ? std::string(".") : env_path_.substr(0, slash)) +
+                         "/workload.env";
+    }
     auto* factory = DomainParticipantFactory::get_instance();
 
     // ROS 평면에 붙는다 — 명령이 rosbridge(rmw, ROS_DOMAIN_ID)를 통해 오기 때문이다.
@@ -327,14 +373,145 @@ bool DomainAgent::Initialize(const std::string& idl_root, const std::string& env
     }
 
     std::cout << "[domain_agent] ros domain=" << ros_domain
-              << " env=" << env_path_ << "\n"
+              << " env=" << env_path_ << " legacy-mode=" << workload_path_ << "\n"
               << "[domain_agent] listening " << kSetTopic
               << ", publishing " << kStateTopic << "\n";
     PublishState("started");
     return true;
 }
 
+// 호스트 경로를 환경변수에서 읽는다 (없으면 기본값).
+static std::string HostPath(const char* env_name, const char* fallback) {
+    const char* h = std::getenv(env_name);
+    return (h && *h) ? h : fallback;
+}
+
+std::string DomainAgent::WriteConfig(const std::string& path, const std::string& host_path,
+                                     const std::string& body, std::string* err) {
+    // ① 컨테이너 안에서 직접 쓸 수 있으면 그렇게 한다(마운트가 있는 배포).
+    std::string derr_direct;
+    if (WriteFileAtomic(path, body, &derr_direct)) return "direct";
+
+    // ② 마운트가 없으면 docker.sock 경유로 호스트에 쓴다. 배포 요구가 "컨테이너만
+    //    업데이트하면 동작" 이라 새 마운트를 전제할 수 없다(설계 근거는 헤더 참조).
+    std::string derr_docker;
+    if (WriteFileViaDocker(host_path, body, DiscoverSelfImage(), &derr_docker)) return "docker";
+    if (err) *err = "direct=" + derr_direct + "; docker=" + derr_docker;
+    return "";
+}
+
+// 마운트 경로에서 직접 읽는다. 열 수 없으면 false.
+static bool ReadDirect(const std::string& path, std::string* out) {
+    std::ifstream in(path);
+    if (!in) return false;
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    *out = ss.str();
+    return true;
+}
+
+std::string DomainAgent::ReadConfig(const std::string& path, const std::string& host_path) {
+    std::string body;
+    if (ReadDirect(path, &body)) return body;
+    // 마운트가 없는 배포 — 쓰기와 같은 통로로 읽어 온다.
+    return ReadFileViaDocker(host_path, DiscoverSelfImage());
+}
+
+std::string SummarizeConfigFiles(const std::string& domain_env, const std::string& workload_env) {
+    std::string file_dds = "?", file_ros = "?", file_mode = "?";
+    const DomainRequest cur = ParseDomainRequest(domain_env);
+    if (cur.ok) {
+        file_dds = std::to_string(cur.dds);
+        file_ros = std::to_string(cur.ros);
+    }
+    WorkloadModeRequest mode = ParseWorkloadModeRequest(domain_env);
+    if (!mode.ok) mode = ParseWorkloadModeRequest(workload_env);
+    if (mode.ok) file_mode = mode.mode;
+    // file_mode 는 file_ros 뒤에 둔다 — 런처의 도메인 확인이 "file_dds=..;file_ros=.." 를 찾는다
+    return "file_dds=" + file_dds + ";file_ros=" + file_ros + ";file_mode=" + file_mode;
+}
+
+std::string DomainAgent::ReadFilesSummary(bool direct_only, bool* ok) {
+    *ok = true;
+    std::string domain_env, workload_env;
+    if (direct_only) {
+        if (!ReadDirect(env_path_, &domain_env)) {
+            *ok = false;
+            return "";
+        }
+        // 옛 모드 파일은 도메인 파일에 모드가 없을 때만 본다 (없어도 정상)
+        if (!ParseWorkloadModeRequest(domain_env).ok) ReadDirect(workload_path_, &workload_env);
+    } else {
+        domain_env = ReadConfig(env_path_, HostPath("MMF_DOMAIN_HOST_ENV_FILE", "/opt/mmf/config/domain.env"));
+        if (!ParseWorkloadModeRequest(domain_env).ok) {
+            workload_env = ReadConfig(
+                workload_path_, HostPath("MMF_WORKLOAD_HOST_ENV_FILE", "/opt/mmf/config/workload.env"));
+        }
+    }
+    return SummarizeConfigFiles(domain_env, workload_env);
+}
+
+bool DomainAgent::RepublishIfFilesChanged() {
+    bool ok = false;
+    const std::string files = ReadFilesSummary(true, &ok);
+    if (!ok) return false;
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        if (files == last_files_) return false;
+        // 확인과 갱신을 한 잠금에서 — 그 사이 요청 처리가 같은 값을 발행해도 두 번 알리지 않게
+        last_files_ = files;
+    }
+    std::cout << "[domain_agent] 도메인 파일이 바뀌었다 — 상태 재발행: " << files << "\n";
+    PublishState("file-changed");
+    return true;
+}
+
+// 이 프로세스가 도는 도메인 값 (도메인 파일을 못 읽을 때의 대체 — 돌고 있는 값과 같게 써야
+// oss-domain-apply 가 "도메인 그대로" 로 보고 재생성하지 않는다)
+static int RunningDomain(const char* primary, const char* secondary) {
+    for (const char* name : {primary, secondary}) {
+        if (name == nullptr) continue;
+        if (const char* v = std::getenv(name)) {
+            const std::string t = Trim(v);
+            if (!t.empty() && t.size() <= 3 && t.find_first_not_of("0123456789") == std::string::npos) {
+                return std::stoi(t);
+            }
+        }
+    }
+    return 42;
+}
+
 void DomainAgent::HandleRequest(const std::string& payload) {
+    // 도메인 파일에는 도메인 두 키와 워크로드 모드가 함께 있다. 한쪽 요청이 다른 쪽 키를 지우지
+    // 않도록 현재 파일을 읽어 합친 뒤 정규 형식으로 다시 쓴다.
+    const std::string host_path = HostPath("MMF_DOMAIN_HOST_ENV_FILE", "/opt/mmf/config/domain.env");
+    const std::string current = ReadConfig(env_path_, host_path);
+    const int run_dds = RunningDomain("MMF_DDS_DOMAIN_ID", "DDS_DOMAIN_ID");
+    const int run_ros = RunningDomain("ROS_DOMAIN_ID", nullptr);
+
+    // 모드 요청(OSS_WORKLOAD_MODE)은 도메인 요청과 따로 온다 — 한쪽만 바꾸는 것이 보통이다.
+    const WorkloadModeRequest mode = ParseWorkloadModeRequest(payload);
+    if (mode.present) {
+        if (!mode.ok) {
+            std::cerr << "[domain_agent] 모드 요청 거부: " << mode.error << "\n";
+            PublishState("rejected: " + mode.error);
+            return;
+        }
+        std::string err;
+        const std::string how = WriteConfig(
+            env_path_, host_path, MergeDomainEnv(current, nullptr, &mode.mode, run_dds, run_ros), &err);
+        if (how.empty()) {
+            std::cerr << "[domain_agent] 도메인 파일(모드) 쓰기 실패 — " << err << "\n";
+            PublishState("write-failed: " + err);
+            return;
+        }
+        // 재생성은 필요 없다 — adsw_manager 가 매 주기 이 파일을 읽는다. path 유닛이 발화하지만
+        // oss-domain-apply 는 도메인이 그대로라 재생성을 건너뛴다.
+        std::cout << "[domain_agent] 모드 반영(" << how << "): " << mode.mode << "\n";
+        PublishState("applied(" + how + "): workload mode " + mode.mode);
+        return;
+    }
+
     const DomainRequest req = ParseDomainRequest(payload);
     if (!req.ok) {
         std::cerr << "[domain_agent] 요청 거부: " << req.error << "\n";
@@ -343,65 +520,37 @@ void DomainAgent::HandleRequest(const std::string& payload) {
     }
 
     // 받은 문자열을 그대로 쓰지 않는다 — 값만 취해 정규 형식으로 렌더한다.
-    const std::string body = RenderDomainEnv(req.dds, req.ros);
-
-    // ① 컨테이너 안에서 직접 쓸 수 있으면 그렇게 한다(마운트가 있는 배포).
     std::string err;
-    if (WriteFileAtomic(env_path_, body, &err)) {
-        std::cout << "[domain_agent] 반영(direct): DDS=" << req.dds
-                  << " ROS=" << req.ros << " → " << env_path_ << " (재생성 필요)\n";
-        PublishState("applied(direct): needs container recreate");
+    const std::string how = WriteConfig(
+        env_path_, host_path, MergeDomainEnv(current, &req, nullptr, run_dds, run_ros), &err);
+    if (how.empty()) {
+        std::cerr << "[domain_agent] 도메인 파일 쓰기 실패 — " << err << "\n";
+        PublishState("write-failed: " + err);
         return;
     }
-
-    // ② 마운트가 없으면 docker.sock 경유로 호스트에 쓴다. 배포 요구가 "컨테이너만
-    //    업데이트하면 동작" 이라 새 마운트를 전제할 수 없다(설계 근거는 헤더 참조).
-    const char* h = std::getenv("MMF_DOMAIN_HOST_ENV_FILE");
-    const std::string host_path = (h && *h) ? h : "/opt/mmf/config/domain.env";
-    const std::string image = DiscoverSelfImage();
-    std::string derr;
-    if (WriteFileViaDocker(host_path, body, image, &derr)) {
-        std::cout << "[domain_agent] 반영(docker): DDS=" << req.dds
-                  << " ROS=" << req.ros << " → " << host_path << " (재생성 필요)\n";
-        PublishState("applied(docker): needs container recreate");
-        return;
-    }
-    std::cerr << "[domain_agent] 도메인 파일 쓰기 실패 — direct: " << err
-              << " / docker: " << derr << "\n";
-    PublishState("write-failed: direct=" + err + "; docker=" + derr);
+    std::cout << "[domain_agent] 반영(" << how << "): DDS=" << req.dds
+              << " ROS=" << req.ros << " (재생성 필요)\n";
+    PublishState("applied(" + how + "): needs container recreate");
 }
 
 void DomainAgent::PublishState(const std::string& note) {
     if (!state_writer_) return;
 
+    // 읽기→발행을 한 잠금 아래 둔다: 리스너 스레드(요청)와 main 루프(파일 변경)가 동시에 부르면
+    // 먼저 읽은 옛 값이 나중에 발행돼 latch 에 남을 수 있다(구독자가 마지막 값만 받는다).
+    // write 는 KEEP_LAST depth 1 이라 히스토리가 차서 막히지 않는다 — 잠금을 쥐어도 짧다.
+    std::lock_guard<std::mutex> lock(state_mutex_);
     // 현재 파일에 무엇이 적혀 있는지 (요청 반영 여부의 근거).
-    std::string file_dds = "?", file_ros = "?";
-    {
-        std::string content;
-        std::ifstream in(env_path_);
-        if (in) {
-            std::ostringstream ss;
-            ss << in.rdbuf();
-            content = ss.str();
-        } else {
-            // 마운트가 없는 배포 — 쓰기와 같은 통로로 읽어 온다.
-            const char* h = std::getenv("MMF_DOMAIN_HOST_ENV_FILE");
-            const std::string host_path = (h && *h) ? h : "/opt/mmf/config/domain.env";
-            content = ReadFileViaDocker(host_path, DiscoverSelfImage());
-        }
-        const DomainRequest cur = ParseDomainRequest(content);
-        if (cur.ok) {
-            file_dds = std::to_string(cur.dds);
-            file_ros = std::to_string(cur.ros);
-        }
-    }
+    bool read_ok = false;
+    const std::string files = ReadFilesSummary(false, &read_ok);
+    last_files_ = files;
     // 이 프로세스가 실제로 도는 도메인 (파일과 다르면 = 재생성 아직 안 됨).
     const char* run_ros = std::getenv("ROS_DOMAIN_ID");
     const char* run_dds = std::getenv("MMF_DDS_DOMAIN_ID");
     if (!run_dds) run_dds = std::getenv("DDS_DOMAIN_ID");
 
     std::ostringstream body;
-    body << "file_dds=" << file_dds << ";file_ros=" << file_ros
+    body << files
          << ";running_dds=" << (run_dds ? run_dds : "?")
          << ";running_ros=" << (run_ros ? run_ros : "?")
          << ";note=" << note;

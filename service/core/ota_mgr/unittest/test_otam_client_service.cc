@@ -6,6 +6,7 @@
 
 #include "otam_client_service/otam_client_service.h"
 #include "mock/mock_otam_dds_impl.h"
+#include "mock/mock_otam_diagnostic_service.h"
 #include "generated/idl/ota_mgr/OtamClientServiceMsg.hpp"
 #include "otam_common/otam_dds_idl.h"
 
@@ -47,8 +48,12 @@ protected:
 
     // Helper method to inject mock DDS instances into the service
     void InjectMockDds() {
-        // Note: This would require friend class or setter methods in OtamClientService
-        // For now, we'll test the public interface
+    }
+
+    static void HelperLoadClientList(OtamClientService& s) { s.LoadClientListFromFile(); }
+    static void HelperSaveClientList(const OtamClientService& s) { s.SaveClientListToFile(); }
+    static int32_t HelperFindClientIdWithApp(OtamClientService& s, const std::string& app) {
+        return s.FindClientIdWithApp(app);
     }
 
     static std::unique_ptr<OtamClientService> service_;
@@ -353,3 +358,85 @@ TEST_F(OtamClientServiceTest, QA_GetClientInfoListSnapshot_HasEntries) {
     service_->OnMessageReceived(r);
     EXPECT_FALSE(service_->GetClientInfoListSnapshot().empty());
 }
+
+TEST_F(OtamClientServiceTest, PublishRegistrationResponse_NullDds_Throws) {
+    OtamClientService uninit_svc;
+    EXPECT_THROW(uninit_svc.PublishRegistrationResponse(1, ReturnValue::SUCCESS, "client"), std::runtime_error);
+}
+
+TEST_F(OtamClientServiceTest, NotifyAppUpdateStatus_NullDds_Throws) {
+    OtamClientService uninit_svc;
+    EXPECT_THROW(uninit_svc.NotifyAppUpdateStatus("some_app", "UPDATING"), std::runtime_error);
+}
+
+TEST_F(OtamClientServiceTest, DoubleInitialize_ReturnsEarly) {
+    EXPECT_NO_THROW(service_->Initialize());
+}
+
+TEST_F(OtamClientServiceTest, OnMessageReceived_WithDiagnosticService) {
+    auto mock_diag = std::make_unique<MockOtamDiagnosticService>();
+    EXPECT_CALL(*mock_diag, PublishOtaMgrInfo(::testing::_, ::testing::_)).Times(::testing::AtLeast(1));
+    service_->SetOtamDiagnosticService(mock_diag.get());
+
+    otamanager::SetOtaClientRegistration msg;
+    msg.client_name("diag_client");
+    msg.app_list({"diag_app"});
+    service_->OnMessageReceived(msg);
+
+    // Also trigger ReportErrorToDiagnosticService
+    service_->NotifyAppUpdateStatus("unknown_app", "FAILED");
+
+    service_->SetOtamDiagnosticService(nullptr);
+}
+
+TEST_F(OtamClientServiceTest, OnMessageReceived_UninitializedThrowsAndCatches) {
+    OtamClientService uninit_svc;
+    auto mock_diag = std::make_unique<MockOtamDiagnosticService>();
+    EXPECT_CALL(*mock_diag, PublishOtaMgrInfo(::testing::_, ::testing::_)).Times(::testing::AtLeast(1));
+    uninit_svc.SetOtamDiagnosticService(mock_diag.get());
+
+    otamanager::SetOtaClientRegistration msg;
+    msg.client_name("catch_client");
+    msg.app_list({"catch_app"});
+    // Triggers catch block inside OnMessageReceived
+    EXPECT_NO_THROW(uninit_svc.OnMessageReceived(msg));
+}
+
+TEST_F(OtamClientServiceTest, ResolveConfigPath_WithEnv) {
+    const char* prev = std::getenv("OTAM_CONFIG_PATH");
+    std::string saved = prev ? prev : "";
+    setenv("OTAM_CONFIG_PATH", "/tmp", 1);
+
+    OtamClientService svc;
+    EXPECT_NO_THROW(HelperLoadClientList(svc));
+    EXPECT_NO_THROW(HelperSaveClientList(svc));
+
+    if (prev) {
+        setenv("OTAM_CONFIG_PATH", saved.c_str(), 1);
+    } else {
+        unsetenv("OTAM_CONFIG_PATH");
+    }
+}
+
+TEST_F(OtamClientServiceTest, DeleteClientById_Success) {
+    otamanager::SetOtaClientRegistration msg;
+    msg.client_name("delete_target");
+    msg.app_list({"del_app1"});
+    service_->OnMessageReceived(msg);
+
+    int32_t cid = HelperFindClientIdWithApp(*service_, "del_app1");
+    EXPECT_GE(cid, 0);
+    EXPECT_EQ(service_->DeleteClientById(cid), ReturnValue::SUCCESS);
+}
+
+TEST_F(OtamClientServiceTest, FindClientIdWithApp_FoundAndNotFound) {
+    otamanager::SetOtaClientRegistration msg;
+    msg.client_name("find_target");
+    msg.app_list({"find_app_unique"});
+    service_->OnMessageReceived(msg);
+
+    EXPECT_GE(HelperFindClientIdWithApp(*service_, "find_app_unique"), 0);
+    EXPECT_EQ(HelperFindClientIdWithApp(*service_, "totally_nonexistent_app"), -1);
+}
+
+

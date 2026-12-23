@@ -2,8 +2,30 @@ module data_type_test {
 
 struct DataTypeTestComplex1
 {
-    long id;
-    string name;
+    boolean b_val;
+    octet o_val;
+    short s_val;
+    unsigned short us_val;
+    long l_val;
+    unsigned long ul_val;
+    long long ll_val;
+    unsigned long long ull_val;
+    float f_val;
+    double d_val;
+    char c_val;
+    string str_val;
+    sequence<boolean> seq_b;
+    sequence<octet> seq_o;
+    sequence<short> seq_s;
+    sequence<unsigned short> seq_us;
+    sequence<long> seq_l;
+    sequence<unsigned long> seq_ul;
+    sequence<long long> seq_ll;
+    sequence<unsigned long long> seq_ull;
+    sequence<float> seq_f;
+    sequence<double> seq_d;
+    sequence<char> seq_c;
+    sequence<string> seq_str;
 };
 
 struct DataTypeTestComplex2

@@ -28,7 +28,7 @@ namespace lifecycle_manager {
 
 class DDSMessageEndPoint : public MessageEndPoint, public DataWriterListener , public DataReaderListener{
   public:
-    DDSMessageEndPoint(std::string topic);
+    explicit DDSMessageEndPoint(std::string topic);
     ~DDSMessageEndPoint() override;
 
     bool Initialize(DomainParticipant* participant, Publisher* publisher, Subscriber* subscriber);

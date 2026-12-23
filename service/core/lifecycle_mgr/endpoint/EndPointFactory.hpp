@@ -40,7 +40,7 @@ struct EndPointHandlers {
     std::function<void(lifecyclemgr::SetServiceModeRequest*)>    on_set_mode;
     std::function<void(lifecyclemgr::GetServiceStateResponse*)>  on_get_state_resp;
     std::function<void(lifecyclemgr::NotifyServiceState*)>       on_notify_state;
-    std::function<void(lifecyclemgr::UpdateServiceListRequest*)> on_update_list;
+    std::function<void(lifecyclemgr::UpdateServiceListRequest*, const std::string&)> on_update_list;
 
     // F013: Container actuators — sub callbacks for messages from adsw_manager.
     std::function<void(lifecyclemgr::NotifyContainerState*)>        on_notify_container_state;

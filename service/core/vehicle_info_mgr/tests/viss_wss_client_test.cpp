@@ -153,7 +153,7 @@ int main(int argc, char **argv) {
     struct lws_client_connect_info i;
     struct lws_context *context;
     const char *url = "localhost";
-    int port = 6443;
+    int port = 7444;
 
     memset(&info, 0, sizeof(info));
     info.options = LWS_SERVER_OPTION_DO_SSL_GLOBAL_INIT;

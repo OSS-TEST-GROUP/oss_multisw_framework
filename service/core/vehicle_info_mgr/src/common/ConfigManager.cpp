@@ -2,6 +2,8 @@
 #include "Utils.h"
 #include "Logger.h"
 
+#include <cstdlib>
+
 ConfigManager& ConfigManager::getInstance() {
     static ConfigManager instance;
     return instance;
@@ -100,6 +102,12 @@ void ConfigManager::initializeFromTree(std::shared_ptr<viss::VSSTree> tree) {
     if (provider_grpc_node && !provider_grpc_node->DefaultValue.empty()) {
         provider.grpcAddress = provider_grpc_node->DefaultValue;
         LOG_INFO << "[ConfigManager] Provider gRPC Address: " << provider.grpcAddress;
+    }
+    // 보드마다 다른 프로바이더 주소(예: CARLA 브릿지)를 env 로 받는다. 예전에는 이 한 줄을 바꾸려고
+    // 설정 폴더 사본을 /oss/bin/config 에 통째로 덮어 마운트해, 이미지의 다른 설정 갱신이 가려졌다.
+    if (const char* addr = std::getenv("VISS_PROVIDER_GRPC_ADDRESS"); addr != nullptr && *addr != '\0') {
+        provider.grpcAddress = addr;
+        LOG_INFO << "[ConfigManager] Provider gRPC Address (VISS_PROVIDER_GRPC_ADDRESS): " << provider.grpcAddress;
     }
 
     auto provider_uds_node = tree->findNode("Server.Config.Provider.Uds.Path");

@@ -400,3 +400,15 @@ TEST_F(GrpcProviderTest, UnsubscribeWithInvalidPath) {
     IProvider* provider = grpc_provider.get();
     ASSERT_NO_THROW(provider->unsubscribe("Vehicle.Temp"));
 }
+
+TEST_F(GrpcProviderTest, StartAlreadyStartedAndDoubleStop) {
+    IProvider* provider = grpc_provider.get();
+    provider->start();
+    provider->start(); // covers lines 141-143 (already started)
+    provider->stop();
+    provider->stop();  // covers lines 152-153 (stop already in progress)
+}
+
+TEST_F(GrpcProviderTest, GetNameAndDestructorStop) {
+    EXPECT_FALSE(grpc_provider->getName().empty()); // covers lines 178-179
+}

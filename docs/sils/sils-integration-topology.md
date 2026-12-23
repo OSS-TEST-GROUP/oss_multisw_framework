@@ -1,8 +1,10 @@
 # 통합 토폴로지 — 시뮬레이터 · Autoware · MMF · SiLS 가 어떻게 붙나
 
-> 작성 2026-08-10 · 근거: [evidence/adapi-real-partition-2026-08-10.md](evidence/adapi-real-partition-2026-08-10.md)
+> 작성 2026-08-10 · **2026-11-16 현행화 (단일 `vehicle_interface` vECU · 다중 `IPlantBackend` 구현 반영)** · 근거: [evidence/adapi-real-partition-2026-08-10.md](evidence/adapi-real-partition-2026-08-10.md)
 > 이 문서는 **배선도**다. 3계단 진행 순서는 [sils-stage3-autoware-partition.md](sils-stage3-autoware-partition.md),
 > 사다리·백로그는 [sils-simulator-loops.md](sils-simulator-loops.md).
+>
+> **★ 2026-11 단일 vECU 통합 알림:** 과거 `aw_control_target_bridge` · `aw_vehicle_status_bridge` · `aw_ego_state_bridge` 및 `ControlTarget.idl` 는 **제거**되었으며, 단일 vECU(`vehicle_interface`) 내 `AutowareFastDdsAdapter` + `IPlantBackend`(`InProcess` · `MORAI` · `CARLA` · `Canonical`) 로 전면 통합되었습니다.
 
 실제 배포는 네 덩어리다. 어떤 브리지가 **두 구성 모두에 필요**하고, 어떤 것이 **지금뿐인
 비계(scaffold)** 이며, **무엇이 아직 없는지**를 한자리에 적어둔다. 이걸 안 적어두면 지금
@@ -51,17 +53,18 @@
 부품처럼 읽힌다. 아니다. **실제로 교체되는 것은 셋이고, 넷째는 층이 다르다.**
 
 ```
-                        Autoware 파티션 3종
-                              ▲   ▼
-        ╔═════════════════════════════════════════════╗
-        ║  aw_vehicle_status_bridge                   ║   ← 여기까지 플랜트와 무관하게 동일
-        ║  aw_control_target_bridge                   ║
-        ║  vECU (검증 대상)                             ║
-        ╚═════════════════════════════════════════════╝
-              ▲ EgoState          ▼ VehicleControl        ← 정준 계약
-        ┌──────────────── 플랜트 자리 ────────────────┐
-        │   ① sils_ego_source   ② SS_v2   ③ MORAI    │   ← 이 셋이 서로 교체된다
-        └────────────────────────────────────────────┘
+                        Autoware 파티션 3종 (rt/control/command/* ↔ rt/vehicle/status/*)
+                                          ▲   ▼
+        ╔═════════════════════════════════════════════════════════════╗
+        ║  단일 vehicle_interface vECU                                 ║
+        ║   - AutowareFastDdsAdapter (FastDDS 직접 Sub/Pub)            ║
+        ║   - VehicleInterfaceCore (ASIL B 안전·아비트레이션)           ║
+        ║   - IPlantBackend (SILS_BACKEND 런타임 플러그인)             ║
+        ╚═════════════════════════════════════════════════════════════╝
+              ▲ EgoState/Status           ▼ CtrlCmd / Control / VehicleControl
+        ┌────────────────── 플랜트 / 백엔드 ───────────────────────────┐
+        │ ① InProcess(내장 2DOF) ② MORAI ③ CARLA ④ SS_v2(Canonical) │
+        └─────────────────────────────────────────────────────────────┘
 ```
 
 | | 정체 | 물리·지도 | 명령을 받나 | 쓰는 이유 |
@@ -135,7 +138,7 @@ vECU 가 제어 경로 밖으로 나갔다. 좌석을 우리가 쥔 채 주행�
 | 평면 | 무엇이 흐르나 | 매체 | 소비자 |
 |---|---|---|---|
 | **관측** | 차량 상태·인지·진단 | **VSS 경로 + VISS** (JSON 문자열, 구독 기반) | 앱·HMI·진단·텔레매틱스·판정 |
-| **제어** | 목표·명령·상태 되먹임 | **캐노니컬 DDS** (`EgoState`/`ControlTarget`/`VehicleControl`, SI 단위, 바이너리) | vECU 제어 루프 |
+| **제어** | 목표·명령·상태 되먹임 | **Autoware 네이티브 ROS 2 FastDDS (`rt/*`)** + 백엔드 토픽 (`rt/ctrl_cmd`, `rt/carla/*`) 및 호환 정준 버스 (`EgoState`/`VehicleControl`) | 단일 vECU (`vehicle_interface`) 제어 루프 |
 
 이 분리는 코드에 이미 반영돼 있다. MMF `DDSProvider` 가 구독하는 Autoware 토픽 20개에
 **`/control/command/control_cmd` 는 없다** — 관측만 읽는다. 반대로 SiLS 캐노니컬 계약은
@@ -195,13 +198,19 @@ MMF `dds_transport.cpp` 와 SiLS `viss_wire.hpp` 가 이것만 공유하고, 도
 **양방향이다.** 상태를 올려주는 것만이 아니라 명령을 받아 가는 것도 이 자리의 일이다.
 그래서 우리 브리지가 두 개이고, 그 둘이 **한 자리의 양쪽 반쪽**이다.
 
-### 그 자리에 앉을 수 있는 것은 셋
+### 그 자리에 앉을 수 있는 구성 (2026-11 단일 vECU 체제 개편)
 
-| 구성 | 차량 물리 | `/vehicle/status/*` 생산 | `control_cmd` 소비 |
-|---|---|---|---|
-| **실차** | 진짜 차 | CAN 드라이버 (`vehicle_interface`) | 같은 드라이버 |
-| **플래닝 시뮬레이터** (지금 파티션) | `simple_planning_simulator` | **같은 노드** | 같은 노드 |
-| **우리 목표** | MORAI / Web.Auto | `aw_vehicle_status_bridge` | `aw_control_target_bridge` → **vECU** |
+과거에는 `aw_control_target_bridge`와 `aw_vehicle_status_bridge`라는 2개의 외부 브리지 프로세스를 사용했으나,
+현재는 **단일 vECU(`vehicle_interface_vecu`)**가 FastDDS 직접 구독/발행 어댑터(`autoware_fastdds_port.hpp`)를 내장하여 프로세스 오버헤드 없이 양방향 통신을 직접 주도합니다.
+
+| 구성 | 차량 물리 | `/vehicle/status/*` 생산 | `control_cmd` 소비 | 비고 |
+|---|---|---|---|---|
+| **실차** | 진짜 차 | CAN 드라이버 (`vehicle_interface`) | 같은 드라이버 | 양산 차량 |
+| **플래닝 시뮬레이터** | `simple_planning_simulator` | 같은 노드 | 같은 노드 | Autoware 기본 시뮬 |
+| **① InProcess 단독** | `InProcessPlantBackend` (내장 2자유도 물리) | `vehicle_interface_vecu` 직접 발행 | `vehicle_interface_vecu` 직접 소비 | 외부 시뮬레이터 없는 초경량 CI/로컬 검증 |
+| **② MORAI Sim** | MORAI 시뮬레이터 | `vehicle_interface_vecu` (`MoraiBackend` 변환 후 발행) | `vehicle_interface_vecu` (`CtrlCmd` 변환 후 송신) | FastDDS 기반 MORAI 전용 폐루프 |
+| **③ CARLA Sim** | CARLA 시뮬레이터 | `vehicle_interface_vecu` (`CarlaBackend` 변환 후 발행) | `vehicle_interface_vecu` (`CarlaEgoVehicleControl` 송신) | FastDDS 기반 CARLA 전용 폐루프 |
+| **④ SiLS 정준 버스** | `CanonicalDdsBackend` | `vehicle_interface_vecu` (EgoState 변환) | `vehicle_interface_vecu` (VehicleControl 송신) | 기존 SiLS 버스 호환 |
 
 > ⚠ 이 이미지의 `sample_vehicle_launch/vehicle_interface.launch.xml` 은 **텅 비어 있다**
 > (`<arg name="vehicle_id"/>` 한 줄이 전부). 샘플 차량이라 CAN 드라이버가 없다.
@@ -273,66 +282,39 @@ SI 명령을 **raw 액추에이션**(페달 %, 조향휠 각)으로 바꿔 CAN �
 
 ---
 
-## 4. 브리지 인벤토리 ★ 이 문서의 본론
+## 4. 브리지 및 어댑터 인벤토리 ★ (현행 단일 vECU 체제 반영)
+
+> **2026-11 개편:** 아래 과거 다이어그램에 있던 `aw_control_target_bridge`, `aw_vehicle_status_bridge`, `aw_ego_state_bridge` 는 **영구 삭제**되고 단일 vECU(`vehicle_interface`) 내 `AutowareFastDdsAdapter` 로 통합되었습니다. MORAI·CARLA 백엔드 역시 `MoraiBackend` · `CarlaBackend` 로 내장 구현 완료되었습니다.
 
 ```
-        ┌──────────── Autoware 파티션 (Cyclone) ────────────┐
-        │   Perception ─▶ Decision ─▶ Control + AD API      │
-        └──┬──────────────────────────────────────▲─────────┘
-  control_cmd│                                    │ /vehicle/status/*
-             ▼                                    │
-   [aw_control_target_bridge] ✅      [aw_vehicle_status_bridge] ✅
-             │ ControlTarget                      │
-             ▼                                    │
-        ┌────────────────── vECU (VCU) ───────────┴────┐
-        │  ControlTarget in                            │
-        │  EgoState in  ◀── 플랜트 어댑터 ──────────────│
-        │  VehicleControl out ─────────────▶ 플랜트     │
-        └──────────────────────────────────────────────┘
-                            ▲
-              ┌─────────────┴─────────────┐
-        (A) MORAI 어댑터 ❌         (B) ss2_ego_bridge ✅
+        ┌──────────── Autoware 파티션 (Cyclone / FastDDS) ────────────┐
+        │   Perception ─▶ Decision ─▶ Control + AD API                │
+        └──┬──────────────────────────────────────────────────▲───────┘
+  rt/control/command/*                                        │ rt/vehicle/status/*
+  rt/autoware/engage                                          │ (7종 직접 발행)
+           ▼                                                  │
+        ┌─────────────────── vehicle_interface (단일 vECU) ───┴───────┐
+        │  AutowareFastDdsAdapter (FastDDS 직접 Sub/Pub)              │
+        │  VehicleInterfaceCore (ASIL B 안전·아비트레이션)             │
+        │  IPlantBackend (inprocess | morai | carla | canonical)      │
+        └──────────────────────────────┬──────────────────────────────┘
+                                       │
+          ┌────────────────────────────┼────────────────────────────┐
+          ▼ (직접 FastDDS)             ▼ (직접 FastDDS)             ▼ (정준 호환)
+   MORAI (MoraiBackend) ✅      CARLA (CarlaBackend) ✅     SS_v2 (ss2_ego/control_bridge) ✅
 ```
 
-| 부품 | 구성 A (MORAI) | 구성 B (Web.Auto) | 상태 |
+| 부품 | 구성 A (MORAI / CARLA) | 구성 B (SS_v2) | 현행 상태 (2026-11) |
 |---|---|---|---|
-| [`aw_control_target_bridge`](../../adapters/ss2/src/aw_control_target_bridge.cpp) | ✅ 필요 | ✅ 필요 | **구현·실측 완료 (08-10)** |
-| [`ss2_ego_bridge`](../../adapters/ss2/src/ss2_ego_bridge.cpp) | — | ✅ EgoState 담당 | 구현됨 |
-| [`ss2_control_bridge`](../../adapters/ss2/src/ss2_control_bridge.cpp) | — | ✅ 플랜트로 명령 | 구현됨 |
-| **MORAI 어댑터** | ✅ EgoState + 명령 담당 | — | ❌ **미구현** (설계 문서만) |
-| [**`aw_vehicle_status_bridge`**](../../adapters/ss2/src/aw_vehicle_status_bridge.cpp) | ✅ 필요 | ✅ 필요 | **구현·실측 완료 (08-10)** |
-| [**`aw_localization_bridge`**](../../adapters/ss2/src/aw_localization_bridge.cpp) | ✅ 필요 | ✅ 필요 | **구현·실측 완료 (08-11)** — 단 `planning_simulation` 모드 전용 |
-| [`aw_ego_state_bridge`](../../adapters/ss2/src/aw_ego_state_bridge.cpp) | ❌ **쓰면 안 됨** | ❌ **쓰면 안 됨** | 🟡 **비계 전용** |
+| `AutowareFastDdsAdapter` (`autoware_fastdds_port.hpp`) | ✅ 내장 직접 연동 | ✅ 내장 직접 연동 | **구현 완료** (구 `aw_control_target` / `aw_vehicle_status` 대체) |
+| `MoraiBackend` / `CarlaBackend` (`backends/*.hpp`) | ✅ 직접 연동 | — | **구현 완료** (`test_fastdds_integration.cpp` 검증) |
+| `InProcessPlantBackend` (`backends/inprocess_plant_backend.hpp`) | ✅ 단독 물리 검증 | — | **구현 완료** (기본 백엔드) |
+| [`ss2_ego_bridge`](../../adapters/ss2/src/ss2_ego_bridge.cpp) | — | ✅ EgoState 담당 | 구현됨 (`CanonicalDdsBackend` 경유) |
+| [`ss2_control_bridge`](../../adapters/ss2/src/ss2_control_bridge.cpp) | — | ✅ 플랜트로 명령 | 구현됨 (`CanonicalDdsBackend` 경유) |
+| [`aw_localization_bridge`](../../adapters/ss2/src/aw_localization_bridge.cpp) | — | ✅ (초기/측위 보조) | 구현됨 (`planning_simulation` 모드 전용) |
+| ~~`aw_control_target` / `aw_vehicle_status` / `aw_ego_state`~~ | — | — | **영구 삭제** (`vehicle_interface` 내장 통합) |
 
-### ★★ 위 표는 "구성 A/B" 기준이다 — 실제 런은 넷이고, 켜고 끄는 게 다르다
-
-**여섯이 한 번도 같이 돈 적이 없다.** 좌석(`vehicle_interface`) 주인이 구성마다 바뀌기
-때문이다. 특히 **SS_v2 를 `isEgo` 로 띄우면 `concealer` 가 좌석을 가져가므로
-`aw_vehicle_status_bridge` · `aw_localization_bridge` · `ss2_control_bridge` 셋을 꺼야
-한다** — 켜면 같은 토픽에 라이터가 둘이 되고 **아무도 오류를 안 낸다**
-(실측: [`evidence/ss2-autoware-driving-2026-08-12.md`](evidence/ss2-autoware-driving-2026-08-12.md)).
-
-구성별 ON/OFF 매트릭스·플로우 그림·실행 명령은 **별 문서로 분리했다**:
-→ [**`sils-configuration-map.md`**](sils-configuration-map.md) ★
-
-> 그 셋이 "불필요해진" 것이 아니다. **그 구성에서 자리가 없어진 것**이고, MORAI 구성
-> (concealer 가 없다)에서는 다시 필수다. 이것이 §1.1 의 "기성 시뮬레이터는 전부 자기
-> `vehicle_interface` 를 갖고 온다" 가 예고한 바로 그 상황이다.
-
-### ⚠ `aw_ego_state_bridge` 는 비계다 — 실제 구성에 넣지 말 것
-
-Autoware ADAPI 에서 `EgoState` 를 만드는 브리지다. **두 실제 구성 어디에도 들어가지 않는다.**
-
-- 실제 구성에서 ego 상태는 **플랜트가** 낸다. Autoware 는 차량 상태의 *소비자*이지
-  진리의 생산자가 아니다.
-- 이 브리지가 읽는 값은 Autoware 자신의 `simple_planning_simulator` 가 **자기 자신을
-  보고하는 것**이다. 여기서 먹인 ECU 는 자기가 읽는 값에 영향을 줄 수 없다 →
-  **무슨 짓을 해도 열린 루프**다.
-- 실제 구성에 섞여 들어가면 **`sils/ego/state` 에 퍼블리셔가 둘**이 된다. DDS 는 막지
-  않고, vECU 는 서로 다른 차량의 상태를 표시 없이 번갈아 읽는다. **에러도 경고도 없다.**
-
-존재 이유는 하나 — 플랜트가 아직 없는 지금(MORAI 벤더 대기, SS_v2 는 concealer 블로커)
-개발자 ECU 를 **진짜 Autoware 에 물려 시험**하기 위해서다. 그 목적이 끝나면 지운다.
+*(참고: 아래 2026-08 원측정 기록은 과거 외부 브리지 프로토타입 당시 `simple_planning_simulator` 비활성화 및 QoS 검증을 통해 확보한 실측 근거로 보존합니다.)*
 
 ### 시뮬레이터를 끄면 무엇이 사라지나 — 여섯이 아니라 **열** ★
 
@@ -376,7 +358,7 @@ Autoware ADAPI 에서 `EgoState` 를 만드는 브리지다. **두 실제 구성
 
 | 브리지 | 채우는 것 | 구독 |
 |---|---|---|
-| [`aw_vehicle_status_bridge`](../../adapters/ss2/src/aw_vehicle_status_bridge.cpp) | `/vehicle/status/*` 6개 | 14 |
+| `aw_vehicle_status_bridge` *(2026-11 통합·제거 → `vehicle_interface` 내장 `AutowareFastDdsAdapter`)* | `/vehicle/status/*` 6개 | 14 |
 | [`aw_localization_bridge`](../../adapters/ss2/src/aw_localization_bridge.cpp) | `/localization/*` 2개 + **`/initialpose3d`** | 38 |
 
 **이 둘이 `aw_control_target_bridge` 의 짝이다.**
@@ -393,10 +375,10 @@ Autoware ADAPI 에서 `EgoState` 를 만드는 브리지다. **두 실제 구성
 > **꺼야 한다** — 안 끄면 `/localization/kinematic_state` 에 라이터가 둘이 되고,
 > 어느 쪽을 믿을지는 발행 순서가 정한다. **아무도 충돌을 보고하지 않는다.**
 
-### ✅ 구현·검증 완료 (2026-08-10)
+### ✅ 2026-08 초기 브리지 실측 → `vehicle_interface` 통합 완료 (2026-11)
 
-[`aw_vehicle_status_bridge`](../../adapters/ss2/src/aw_vehicle_status_bridge.cpp) —
-캐노니컬 `EgoState` → 위 6개 토픽.
+당시 별도 프로세스였던 `aw_vehicle_status_bridge`(2026-11 통합·제거) —
+캐노니컬 `EgoState` → 위 6개 토픽(현 `AutowareFastDdsAdapter` 는 `actuation_status` 포함 7종 직접 발행).
 
 | 확인 | 결과 |
 |---|---|
@@ -447,20 +429,48 @@ Autoware ADAPI 에서 `EgoState` 를 만드는 브리지다. **두 실제 구성
 
 ## 5. 채널 목록 — 버스 위에 실제로 무엇이 있나 ★
 
-절마다 흩어진 토픽을 한자리에 모은다. **QoS 는 측정값이고, 안 잰 것은 그렇게 적었다.**
+절마다 흩어진 토픽을 한자리에 모은다. **코드로 검증된 활성 토픽과 레거시 호환 토픽을 구분한다.**
 
-### SiLS 캐노니컬 (도메인 = `VISS_DDS_DOMAIN_ID`, 실험에서 42)
+### (A) Autoware FastDDS 직결 토픽 (`AutowareFastDdsAdapter`, `autoware_fastdds_port.hpp`)
 
-네이티브 Fast DDS. ROS 맹글링(`rt/…`)이 없으므로 ROS 노드와 직접 만나지 않는다.
+`vehicle_interface` vECU가 외부 브리지 없이 직접 구독/발행한다(도메인 우선순위: `SILS_DOMAIN_ID` → `VISS_DDS_DOMAIN_ID` → `DDS_DOMAIN_ID` → `ROS_DOMAIN_ID`, 기본 `0`). 모든 ROS 2 토픽은 `rt/` 프리픽스와 FastDDS CDR 타입명을 사용한다.
+
+| 방향 | 토픽 | 타입 / 용도 | 발행 / 구독 |
+|---|---|---|---|
+| **Sub** | `rt/control/command/control_cmd` | `Control` (조향각 · 종방향 가속도) | Autoware Control → `vehicle_interface` |
+| **Sub** | `rt/control/command/gear_cmd` | `GearCommand` (P/R/N/D 등 기어) | Autoware → `vehicle_interface` |
+| **Sub** | `rt/control/command/turn_indicators_cmd` | `TurnIndicatorsCommand` | Autoware → `vehicle_interface` |
+| **Sub** | `rt/control/command/hazard_lights_cmd` | `HazardLightsCommand` | Autoware → `vehicle_interface` |
+| **Sub** | `rt/control/command/emergency_cmd` | `VehicleEmergencyStamped` (비상 정지) | Autoware / MRM → `vehicle_interface` |
+| **Sub** | `rt/system/operation_mode/state` | `OperationModeState` (AUTONOMOUS/LOCAL 등) | Autoware → `vehicle_interface` |
+| **Sub** | `rt/autoware/engage` | `Engage` (인가 상태) | Autoware → `vehicle_interface` |
+| **Pub** | `rt/vehicle/status/velocity_status` | `VelocityReport` (종/횡속도, 요레이트) | `vehicle_interface` → Autoware |
+| **Pub** | `rt/vehicle/status/steering_status` | `SteeringReport` (조향각) | `vehicle_interface` → Autoware |
+| **Pub** | `rt/vehicle/status/gear_status` | `GearReport` (기어 상태) | `vehicle_interface` → Autoware |
+| **Pub** | `rt/vehicle/status/control_mode` | `ControlModeReport` (AUTONOMOUS/MANUAL) | `vehicle_interface` → Autoware |
+| **Pub** | `rt/vehicle/status/turn_indicators_status` | `TurnIndicatorsReport` | `vehicle_interface` → Autoware |
+| **Pub** | `rt/vehicle/status/hazard_lights_status` | `HazardLightsReport` | `vehicle_interface` → Autoware |
+| **Pub** | `rt/vehicle/status/actuation_status` | `ActuationStatusStamped` | `vehicle_interface` → Autoware |
+
+### (B) 플랜트 백엔드별 토픽 (`IPlantBackend` / `SILS_BACKEND`)
+
+| `SILS_BACKEND` | 토픽 | 타입 (IDL) | 발행 / 구독 |
+|---|---|---|---|
+| `inprocess` *(기본값)* | *(외부 DDS 없음)* | 인프로세스 2DOF 동역학 모델 | `vehicle_interface` 내부 Closed-loop |
+| `morai` | `rt/ctrl_cmd`, `rt/lamps` | `CtrlCmd` (모드 1/2/3), `Lamps` | `vehicle_interface` → MORAI |
+| `morai` | `rt/Ego_topic` | `EgoVehicleStatus` | MORAI → `vehicle_interface` |
+| `carla` | `rt/carla/<role>/vehicle_control_cmd` | `CarlaEgoVehicleControl` | `vehicle_interface` → CARLA Bridge |
+| `carla` | `rt/carla/<role>/vehicle_status`, `odometry` | `CarlaEgoVehicleStatus`, `Odometry` | CARLA Bridge → `vehicle_interface` |
+
+### (C) SiLS 캐노니컬 및 VISS 호환 토픽 (도메인 = `VISS_DDS_DOMAIN_ID`, SS_v2/MMF 연동)
 
 | 토픽 | 타입 (IDL) | 발행 | 구독 |
 |---|---|---|---|
-| `sils/ego/state` | `EgoState` | **플랜트 어댑터** — `ss2_ego_bridge` ✅ / MORAI 어댑터 ❌ / `aw_ego_state_bridge` 🟡비계 / `bin/sils_ego_source` 🟡픽스처 | vECU · `aw_vehicle_status_bridge` · `aw_localization_bridge` |
-| `autoware/control_target` | `ControlTarget` | `aw_control_target_bridge` | vECU (VCU) |
-| `sils/ego/cmd` | `VehicleControl` | vECU — 단일 ECU 구성에서는 **모든 채널맵**(`ego-min` · `plainc-min` · `adaptive-min` · `classic-min` · `vehicle-interface`). **다중 ECU 구성에서는 VCU 만** — 아래 ★ | 플랜트 어댑터 · `ss2_control_bridge` |
-| `sils/ego/steer_cmd` | `VehicleControl` | vECU (**`steer-min`** 채널맵만) | 플랜트 어댑터 |
-| `sils/ego/cmd_{adaptive,classic,plainc}` | `VehicleControl` | 각 vECU (`config/sils/channelmap/multi/*.yaml`) | **VCU**(아비트레이션 구현 후) · 채널별 verify |
-| `/VIN/Vehicle` | `VissRequestTopic` | vECU(VISS wire) ↔ MMF `dds_transport` | 서로 |
+| `sils/ego/state` | `EgoState` | **SS_v2 플랜트 어댑터**(`ss2_ego_bridge` ✅) / 레거시 픽스처(`sils_ego_source`, `SILS_BUILD_LEGACY_TOOLS=ON` 시) | `vehicle_interface` (`SILS_BACKEND=canonical`) · `aw_localization_bridge` |
+| `sils/ego/cmd` | `VehicleControl` | `vehicle_interface` (`SILS_BACKEND=canonical`) | `ss2_control_bridge` ✅ |
+| `/VIN/Vehicle` | `VissRequestTopic` | vECU(VISS wire) ↔ MMF `dds_transport` *(현재 분리 배포 시 선택 연동)* | 서로 |
+
+> **폐기(통합)된 토픽**: 과거 `aw_control_target_bridge`가 발행하던 `autoware/control_target`(`ControlTarget.idl`)과 다중 ECU 분산 토픽(`sils/ego/steer_cmd`, `sils/ego/cmd_{adaptive,classic,plainc}`)은 **단일 `vehicle_interface` vECU 통합 시 제거**되었다. 아비트레이션 4계층(`Emergency > Safe-Stop > Autoware Control > Idle`)은 `VehicleInterfaceCore` 내부에서 수행한다.
 
 QoS 는 전부 **RELIABLE · KEEP_LAST(256) · TRANSIENT_LOCAL**
 (`SILS_DURABILITY=volatile` 이면 VOLATILE — **양쪽이 같이 따라가야 한다**).
@@ -515,61 +525,55 @@ QoS 는 전부 **RELIABLE · KEEP_LAST(256) · TRANSIENT_LOCAL**
 | `/api/simulator/set/pose` (`tier4_external_api_msgs/srv/InitializePose`) | 재배치. `deprecated_api` 를 띄워야 존재 |
 | `/api/operation_mode/change_to_autonomous` (서비스) | engage |
 
-### 필드 대응 — 캐노니컬 ↔ Autoware
+### 필드 대응 및 안전 아비트레이션 — `AutowareFastDdsAdapter` ↔ `VehicleInterfaceCore`
 
-| 캐노니컬 `EgoState` | Autoware 출처 | 변환 |
+`ControlTarget.idl` 중간 경유가 사라지고 `AutowareFastDdsAdapter`가 Autoware 토픽을 `VehicleInterfaceCore` 입력 구조체로 직접 매핑한다.
+
+| Autoware 입력 토픽 | `VehicleInterfaceCore` 처리 | 안전 제어 규칙 (`vehicle_interface_core.hpp` 기본값) |
 |---|---|---|
-| `position`, `orientation_rpy` | `VehicleKinematics.pose` | 쿼터니언 → RPY |
-| `velocity` (body, m/s) | `.twist.twist.linear` | 없음 |
-| `acceleration` (body, m/s²) | `.accel.accel.linear` | 없음 |
-| `yaw_rate` (rad/s) | `.twist.twist.angular.z` | 없음 |
-| `steering_angle` (rad) | `VehicleStatus.steering_tire_angle` | 없음 |
-| `gear` (0P/1R/2N/3D) | `VehicleStatus.gear.status` | enum 매핑 |
+| `Control.lateral.steering_tire_angle` (rad) | 조향 각도 제한 및 레이트 제한 | `±0.6 rad` 클램프, `1.5 rad/s` 레이트 리미터 |
+| `Control.longitudinal.acceleration` (m/s²) | 종방향 가속도 클램프 및 상태 우선순위 | `[-5.0, 3.0] m/s²` 클램프 (`velocity` 필드는 미사용) |
+| `GearCommand` + 현재 속도 `vx` | D ↔ R/P 기어 인터록 | `|vx| > 0.1 m/s` 일 때 방향 전환 차단(현재 기어 유지) |
+| `VehicleEmergencyStamped` / 200ms 워치독 | 4단계 우선순위 아비트레이션 | `Emergency > Safe-Stop > Autoware Control > Idle` (비상·타임아웃 시 `-3.0 m/s²` 감속) |
 
-| 캐노니컬 `ControlTarget` | Autoware 출처 | 변환 |
-|---|---|---|
-| `steering_angle` (rad) | `Control.lateral.steering_tire_angle` | 없음 |
-| `acceleration` (m/s²) | `Control.longitudinal.acceleration` | 없음 |
-| `gear` | `GearCommand.command` | enum 매핑 |
-| — | `Control.longitudinal.velocity` | **버려진다** (계약이 가속도 전용) |
-
-**ADAPI 는 전부 SI 라 단위 변환이 없다.** MORAI 는 다르다(§5), VSS 도 다르다(§2).
+출력 측은 `IPlantBackend`가 반환한 `EgoState`를 `StampAnchor`(최신 제어 명령 타임스탬프 연동)와 함께 `rt/vehicle/status/*` 7종 토픽으로 직접 발행한다.
 
 ---
 
-## 6. MORAI 구성과 Web.Auto(SS_v2) 구성은 무엇이 다른가
+## 6. MORAI / CARLA / Web.Auto(SS_v2) 구성은 무엇이 다른가
 
-> 용어 주의: 이 절의 "Web.Auto 구성" 은 **플랜트가 SS_v2 인 구성**을 말한다. Web.Auto
-> 자체는 런타임 부품이 아니다 — §1.1.
+> 용어 주의: 이 절의 "Web.Auto 구성" 은 **플랜트가 SS_v2 인 구성**을 말한다. Web.Auto 자체는 런타임 부품이 아니다 — §1.1.
 
 ### Autoware 쪽은 **완전히 동일하다**
 
-Autoware 는 플랜트가 누구인지 모른다. 아는 것은 `/vehicle/status/*` 와 `control_cmd` 뿐이다.
-그 자리를 채우는 게 CAN 드라이버든 더미 차량이든 우리 브리지든 상관하지 않는다.
+Autoware 는 플랜트가 누구인지 모른다. 아는 것은 `/vehicle/status/*` 와 `/control/command/*` 뿐이다. 이제는 중간 브리지 프로세스 없이 **단일 `vehicle_interface` 바이너리 내부에서 `SILS_BACKEND` 환경변수만 바꾸면** 동일한 Autoware 인터페이스가 모든 플랜트와 연결된다.
 
 ```
-        (A) MORAI 구성                          (B) Web.Auto 구성
-   ┌───────────────────────┐              ┌───────────────────────┐
-   │   Autoware 파티션 3종   │              │   Autoware 파티션 3종   │
-   └──┬─────────────▲──────┘              └──┬─────────────▲──────┘
-      │             │                        │             │
-  control_cmd  /vehicle/status/*         control_cmd  /vehicle/status/*
-      ▼             │                        ▼             │
- ╔════════════════════════════╗         ╔════════════════════════════╗
- ║ aw_control_target_bridge   ║ 동일    ║ aw_control_target_bridge   ║
- ║ aw_vehicle_status_bridge   ║ ◀────▶  ║ aw_vehicle_status_bridge   ║
- ║          vECU (SUT)        ║         ║          vECU (SUT)        ║
- ╚════════════════════════════╝         ╚════════════════════════════╝
-      ▼ VehicleControl │ EgoState            ▼ VehicleControl │ EgoState
- ┌────────────────────────────┐         ┌────────────────────────────┐
- │  MORAI 어댑터  ❌ 미구현     │  다름   │  ss2_ego/control_bridge ✅  │
- │  deg→rad · km/h→m/s        │ ◀────▶  │  (이미 SI — 변환 없음)       │
- └────────────────────────────┘         └────────────────────────────┘
-      ▼                                       ▼
-    MORAI                                  SS_v2
+   (A) MORAI 구성 (SILS_BACKEND=morai)        (B) Web.Auto 구성 (SILS_BACKEND=canonical)
+   ┌───────────────────────────────┐         ┌───────────────────────────────┐
+   │      Autoware 파티션 3종       │         │      Autoware 파티션 3종       │
+   └──────┬────────────────▲───────┘         └──────┬────────────────▲───────┘
+          │                │                        │                │
+   rt/control/      rt/vehicle/              rt/control/      rt/vehicle/
+    command/*        status/*                 command/*        status/*
+          ▼                │                        ▼                │
+ ╔═════════════════════════════════╗       ╔═════════════════════════════════╗
+ ║   vehicle_interface (단일 vECU)  ║ 동일  ║   vehicle_interface (단일 vECU)  ║
+ ║    - AutowareFastDdsAdapter     ║◀────▶ ║    - AutowareFastDdsAdapter     ║
+ ║    - VehicleInterfaceCore       ║       ║    - VehicleInterfaceCore       ║
+ ║    - MoraiBackend (내장) ✅      ║       ║    - CanonicalDdsBackend (내장) ✅║
+ ╚════════╤════════════════▲═══════╝       ╚════════╤════════════════▲═══════╝
+          │                │                        │ VehicleControl │ EgoState
+     rt/ctrl_cmd      rt/Ego_topic                  ▼                │
+      rt/lamps         (deg↔rad,           ┌─────────────────────────┴───────┐
+          ▼             km/h↔m/s)          │  adapters/ss2 ✅ (이미 SI)      │
+   ┌───────────────────────────────┐       │  ss2_control_bridge/ego_bridge  │
+   │        MORAI Sim (DDS)        │       └────────┬────────────────▲───────┘
+   └───────────────────────────────┘                ▼                │
+                                                  SS_v2 (Concealer 환경 주의)
 ```
 
-**바뀌는 것은 캐노니컬 계약 아래쪽뿐이다.** 그것이 `EgoState`/`VehicleControl` 을 둔 이유다.
+*(CARLA 구성은 `SILS_BACKEND=carla` 선택 시 내장 `CarlaBackend`가 `rt/carla/<role>/vehicle_*` 토픽 및 조향 부호 반전을 직접 처리하며, 테스트/개발 환경에서는 `SILS_BACKEND=inprocess`가 외부 시뮬레이터 없이 2DOF 폐루프를 즉시 실행한다.)*
 
 ### 플랜트 어댑터에서만 다른 것 둘
 
@@ -632,8 +636,10 @@ SiLS 목적은 다르다 — vECU 가 그 사이에 **피험체(SUT)로** 들어
 그리고 MMF `DDSProvider` 는 Autoware 를 읽을 때도 `VISS_DDS_DOMAIN_ID` 를 쓴다 —
 즉 **MMF 는 Autoware 와 VISS 가 같은 도메인에 있다고 전제**한다.
 
-3계단은 SiLS 격리를 위해 파티션을 43 으로 옮겨 두었다(2단계). **MMF 를 붙일 때 이 둘을
-조율해야 한다** — 파티션을 42 로 되돌리거나, MMF 의 세 도메인을 나눠 주거나.
+3계단은 SiLS 격리를 위해 파티션을 43 으로 옮겨 두었다(2단계).
+이 문제는 2026-09에 MMF가 **DDS 평면(`DDS_DOMAIN_ID`)과 ROS2 평면(`ROS_DOMAIN_ID`)을 분리 운영**하고
+[`dds_bridge`](../guide/dds-ros-domain-guide.md)가 두 도메인에 동시 참가하여 중계하도록 구현됨으로써
+아키텍처적으로 해결되었다. 기본값(42/42) 단일 도메인 및 분리 운영 환경 모두 지원된다.
 
 ---
 
@@ -653,14 +659,14 @@ SiLS 목적은 다르다 — vECU 가 그 사이에 **피험체(SUT)로** 들어
 → **데이터 평면은 RMW 통일 없이 성립한다.** 막히는 것은 `concealer` ↔ AD API 뿐이고,
 그건 전부 서비스다.
 
-### (2) 우리 스택을 Cyclone 으로 바꾸면 2계단이 깨진다
+### (2) 우리 스택을 Cyclone 으로 바꾸면 2계단이 깨진다 — 해결됨(TypeObject 차단 및 도메인 분리)
 
 `SILS_RMW=rmw_cyclonedds_cpp` 로 전환하니 어댑터가
-`ddsi_xt_type_add_typeobj with invalid type object` 후 **segfault**. 어댑터 단독 실행은
-멀쩡했으므로 BR-C-2 구조 자체의 문제는 아니고, 원인은 **미상**이다.
-
-→ 위 (1) 과 합치면: **양쪽에서 막혔다.** Fast DDS 로는 서비스가 안 되고, Cyclone 으로는
-우리 스택이 죽는다. 그래서 3계단은 **서비스를 안 쓰는 배선**(= concealer 우회)으로 간다.
+`ddsi_xt_type_add_typeobj with invalid type object` 후 **segfault**.
+이후 원인이 규명되었다: MMF Fast DDS 3.2.2 참가자들이 TypeObject를 무조건 전파하여 Cyclone DDS 파서가 충돌을 일으킨 것이었다([`evidence/mmf-typeobject-2026-08-12.md`](evidence/mmf-typeobject-2026-08-12.md)).
+이는 MMF Fast DDS 참가자의 TypeObject 전파 차단 패치(PR #287) 및 도메인 평면 분리(PR #319)로 해결되었다.
+다만 벤더 교차 서비스 왕복 제약(위 (1))은 여전히 존재하므로, SS_v2 연동 시에는 자체 구현한
+[`localization_initialize_shim.py`](../../tools/sils/ss2/localization_initialize_shim.py)로 초기화 서비스를 중계하여 우회한다.
 
 ### (3) QoS 는 측정해야 한다 — 추측하면 조용히 실패한다
 
@@ -704,19 +710,16 @@ SiLS 목적은 다르다 — vECU 가 그 사이에 **피험체(SUT)로** 들어
 
 ---
 
-## 10. 다음 작업 (권장 순서)
+## 10. 완료 내역 및 다음 실환경 검증 작업 (권장 순서)
 
-| # | 할 것 | 어떻게 | 왜 |
+| # | 항목 | 상태 | 비고 |
 |---|---|---|---|
-| 1 | `simple_planning_simulator` 를 끄고 역브리지만으로 Autoware 가 도는지 | §3 의 인자 조합. 단 `sample_adsw_control_run.launch.xml` 이 하드코딩하므로 상류 파일을 건드려야 한다 | 역브리지의 **진짜** 시험. 지금까지는 시뮬레이터를 켠 채라 퍼블리셔가 둘이었다 |
-| 2 | 플랜트 확보 — MORAI 어댑터 **또는** SS_v2 concealer 우회 | §6 | 폐루프의 전제 |
-| 3 | MMF 도메인 조율 | §7 | MMF 를 3계단 배선에 붙이려면 |
-| 4 | `aw_ego_state_bridge` 철거 | — | 1·2 가 끝나면 존재 이유가 사라진다 |
-
-**MORAI 는 벤더 대기 중**이다. `EgoVehicleStatus` 자체는 ROS 2 에 실재하고 우리 `EgoState`
-계약이 그것을 보고 만들어졌지만([EgoState.idl](../../idl/dds/sils/EgoState.idl) 헤더),
-**Sync Mode 가 ROS 2 메시지 집합에 없다** — 결정론 등급이 여기서 갈린다.
-미해결 질문: [sils-morai-vendor-questions.md](sils-morai-vendor-questions.md).
+| 1 | `aw_*_bridge` 3종 철거 및 단일 `vehicle_interface` vECU 통합 | ✅ **완료** (커밋 `5360b9d`) | FastDDS 직결 7 Sub / 7 Pub + 3단계 우선순위 안전 아비트레이션 + 112 checks PASS |
+| 2 | 플랜트 백엔드 4종(`InProcess` · `MoraiBackend` · `CarlaBackend` · `CanonicalDdsBackend`) 구현 | ✅ **완료** | `SILS_BACKEND` 런타임 전환으로 별도 어댑터 바이너리 불필요 |
+| 3 | SiLS 단독 도커 이미지 분리 (`oss-mmf-sils-vecu`, `vehicle_interface` 단일 바이너리) | ✅ **완료** (2026-11-16) | `--sils-vecu-only`, MMF 코어/확장 이미지에서 SiLS 제외 |
+| 4 | `simple_planning_simulator` 를 끄고 실제 Autoware 런타임과 폐루프 검증 | ⏳ **실환경 검증 대기** | `SILS_BACKEND=inprocess` 또는 `morai` 상태에서 `rt/control/command/*` ↔ `rt/vehicle/status/*` 실주행 검증 |
+| 5 | MORAI 시뮬레이터 실차량 연동 및 Sync Mode 미지원 대안 확인 | ⏳ **벤더/현장 확인** | `MoraiBackend` 코드는 완성됨; [sils-morai-vendor-questions.md](sils-morai-vendor-questions.md) 참조 |
+| 6 | MMF 도메인 분리 또는 `VISS_DDS_DOMAIN_ID` 연동 검증 | ⏳ **필요 시 진행** | 현재 Docker 패키징 수준에서는 MMF(`oss-mmf-core`)와 vECU(`oss-mmf-sils-vecu`)가 분리됨 |
 
 ---
 *관련: [sils-stage3-autoware-partition.md](sils-stage3-autoware-partition.md) (3계단 절차·실측) ·

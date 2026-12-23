@@ -480,7 +480,7 @@ TEST_F(ContainerControllerCmdTest, StartDocker_FallsBackToRun) {
     ctl->PushRc({1, 0});   // docker start 실패 → docker run 성공
     EXPECT_TRUE(ctl->StartContainer("d1"));
     ASSERT_EQ(ctl->run_cmds.size(), 2u);
-    EXPECT_EQ(ctl->run_cmds[1], "docker run -d --init --name d1 d1-image");
+    EXPECT_EQ(ctl->run_cmds[1], "docker run -d --init --log-opt max-size=50m --log-opt max-file=5 --name d1 d1-image");
 }
 
 TEST_F(ContainerControllerCmdTest, StartDocker_RunIncludesExtraAndCommandArgs) {
@@ -494,7 +494,7 @@ TEST_F(ContainerControllerCmdTest, StartDocker_RunIncludesExtraAndCommandArgs) {
     ASSERT_EQ(ctl->run_cmds.size(), 2u);
     // extra_args 는 이미지 앞, command_args 는 이미지 뒤에 와야 한다.
     EXPECT_EQ(ctl->run_cmds[1],
-              "docker run -d --init --name d1 --network host -e FOO=1 "
+              "docker run -d --init --log-opt max-size=50m --log-opt max-file=5 --name d1 --network host -e FOO=1 "
               "d1-image ros2 launch pkg app.launch.py");
 }
 
@@ -604,7 +604,7 @@ TEST_F(ContainerControllerCmdTest, GetContainerStatus_K3sCommandAndResult) {
     Add("k1", ContainerType::K3S);
     EXPECT_TRUE(ctl->GetContainerStatus("k1"));
     EXPECT_EQ(ctl->run_cmds[0],
-              "kubectl get pod k1 -n k1-ns -o jsonpath='{.status.phase}'");
+              "kubectl get deploy k1 -n k1-ns -o jsonpath='{.status.readyReplicas}'");
 }
 
 TEST_F(ContainerControllerCmdTest, GetContainerStatus_DockerFailureRc) {
@@ -618,7 +618,7 @@ TEST_F(ContainerControllerCmdTest, GetContainerLogs_K3sAndDocker) {
     Add("k1", ContainerType::K3S);
     Add("d1", ContainerType::DOCKER);
     EXPECT_TRUE(ctl->GetContainerLogs("k1"));
-    EXPECT_EQ(ctl->run_cmds[0], "kubectl logs k1 -n k1-ns -c k1");
+    EXPECT_EQ(ctl->run_cmds[0], "kubectl logs deploy/k1 -n k1-ns -c k1");
     EXPECT_TRUE(ctl->GetContainerLogs("d1"));
     EXPECT_EQ(ctl->run_cmds[1], "docker logs d1");
 }
@@ -657,12 +657,46 @@ TEST_F(ContainerControllerCmdTest, StatusStr_OnlyQuotesBecomesUnknown) {
     EXPECT_EQ(ctl->GetContainerStatusStr("d1"), "unknown");
 }
 
-TEST_F(ContainerControllerCmdTest, StatusStr_K3sUsesJsonpath) {
+// k3s 워크로드는 Deployment 다. Pod 이름에는 ReplicaSet 해시가 붙어 컨테이너 이름으로는
+// 조회되지 않는다(151 실측: autoware-perception-777c57cd7b-ftrtt). Deployment 의
+// readyReplicas/replicas 를 읽어 docker 와 같은 어휘로 접는다.
+TEST_F(ContainerControllerCmdTest, StatusStr_K3sQueriesDeployment) {
     Add("k1", ContainerType::K3S);
-    ctl->capture_out = "Running\n";
-    EXPECT_EQ(ctl->GetContainerStatusStr("k1"), "Running");
+    ctl->capture_out = "1/1\n";
+    EXPECT_EQ(ctl->GetContainerStatusStr("k1"), "running");
     EXPECT_EQ(ctl->capture_cmds[0],
-              "kubectl get pod k1 -n k1-ns -o jsonpath='{.status.phase}' 2>/dev/null");
+              "kubectl get deploy k1 -n k1-ns "
+              "-o jsonpath='{.status.readyReplicas}/{.spec.replicas}' 2>/dev/null");
+}
+
+TEST_F(ContainerControllerCmdTest, StatusStr_K3sReadyStripsQuotes) {
+    Add("k1", ContainerType::K3S);
+    ctl->capture_out = "'2/2'\n";
+    EXPECT_EQ(ctl->GetContainerStatusStr("k1"), "running");
+}
+
+TEST_F(ContainerControllerCmdTest, StatusStr_K3sNotReadyIsPending) {
+    // 뜨는 중이거나 크래시 루프: readyReplicas 는 0 이면 필드가 없어 빈 문자열로 온다.
+    Add("k1", ContainerType::K3S);
+    ctl->capture_out = "/1\n";
+    EXPECT_EQ(ctl->GetContainerStatusStr("k1"), "pending");
+    ctl->capture_out = "0/1\n";
+    EXPECT_EQ(ctl->GetContainerStatusStr("k1"), "pending");
+}
+
+TEST_F(ContainerControllerCmdTest, StatusStr_K3sScaledToZeroIsExited) {
+    Add("k1", ContainerType::K3S);
+    ctl->capture_out = "/0\n";
+    EXPECT_EQ(ctl->GetContainerStatusStr("k1"), "exited");
+}
+
+TEST_F(ContainerControllerCmdTest, StatusStr_K3sNoOutputIsUnknown) {
+    // 없는 Deployment, kubectl 없음, API 접근 불가 — 모두 출력이 없다.
+    Add("k1", ContainerType::K3S);
+    ctl->capture_out = "";
+    EXPECT_EQ(ctl->GetContainerStatusStr("k1"), "unknown");
+    ctl->capture_out = "Running\n";  // 옛 Pod phase 형식은 Deployment 응답이 아니다
+    EXPECT_EQ(ctl->GetContainerStatusStr("k1"), "unknown");
 }
 
 TEST_F(ContainerControllerCmdTest, IsContainerRunning_BothCasings) {
@@ -670,7 +704,7 @@ TEST_F(ContainerControllerCmdTest, IsContainerRunning_BothCasings) {
     Add("k1", ContainerType::K3S);
     ctl->capture_out = "running\n";
     EXPECT_TRUE(ctl->IsContainerRunning("d1"));
-    ctl->capture_out = "Running\n";
+    ctl->capture_out = "1/1\n";
     EXPECT_TRUE(ctl->IsContainerRunning("k1"));
     ctl->capture_out = "exited\n";
     EXPECT_FALSE(ctl->IsContainerRunning("d1"));
@@ -704,12 +738,16 @@ TEST_F(ContainerControllerCmdTest, ExitCode_EmptyBecomesMinusOne) {
     EXPECT_EQ(ctl->GetContainerExitCode("d1"), -1);
 }
 
-TEST_F(ContainerControllerCmdTest, ExitCode_K3sUsesTerminatedJsonpath) {
+TEST_F(ContainerControllerCmdTest, ExitCode_K3sFindsPodByLabel) {
+    // Deployment 의 Pod 는 이름이 아니라 라벨로 찾고, 크래시 루프 중엔 직전 종료 코드가
+    // lastState 에 있다.
     Add("k1", ContainerType::K3S);
     ctl->capture_out = "2\n";
     EXPECT_EQ(ctl->GetContainerExitCode("k1"), 2);
     EXPECT_THAT(ctl->capture_cmds[0],
-                ::testing::HasSubstr("state.terminated.exitCode"));
+                ::testing::HasSubstr("kubectl get pods -n k1-ns -l app.kubernetes.io/name=k1"));
+    EXPECT_THAT(ctl->capture_cmds[0],
+                ::testing::HasSubstr("lastState.terminated.exitCode"));
 }
 
 // ── BaseCommand / BaseRos2Command ───────────────────────────────────────────
@@ -726,7 +764,7 @@ TEST_F(ContainerControllerCmdTest, BaseCommand_Compose) {
 
 TEST_F(ContainerControllerCmdTest, BaseCommand_K3s) {
     Add("k1", ContainerType::K3S);
-    EXPECT_EQ(ctl->BaseCommand("k1"), "kubectl exec -n k1-ns k1 -- ");
+    EXPECT_EQ(ctl->BaseCommand("k1"), "kubectl exec -n k1-ns deploy/k1 -- ");
 }
 
 TEST_F(ContainerControllerCmdTest, BaseCommand_SelfContainerIsEmpty) {
@@ -741,7 +779,7 @@ TEST_F(ContainerControllerCmdTest, BaseRos2Command_SourcesRosSetup) {
     EXPECT_EQ(ctl->BaseRos2Command("d1"),
               "docker exec d1 bash -c \"source /opt/ros/humble/setup.bash && ");
     EXPECT_EQ(ctl->BaseRos2Command("k1"),
-              "kubectl exec -n k1-ns k1 -- bash -c \"source /opt/ros/humble/setup.bash && ");
+              "kubectl exec -n k1-ns deploy/k1 -- bash -c \"source /opt/ros/humble/setup.bash && ");
 }
 
 // ── CaptureCommand 절단 규약 ────────────────────────────────────────────────
@@ -837,6 +875,111 @@ TEST_F(ContainerControllerRealCmdTest, SeamsNeverThrow) {
 }
 
 } // namespace
+
+// ═══════════════════════════════════════════════════════════════════════════
+// IsObserveOnly 경로 — Start/Stop/Restart 가 false 를 반환해야 한다.
+//
+// ContainerController::StartContainer / StopContainer 는 HasDockerFallback()
+// 블록을 먼저 확인하고, false 인 경우에만 IsObserveOnly() 검사에 도달한다.
+// DOCKER 타입(docker_fallback_=false → HasDockerFallback()=false) + IsObserveOnly()=true
+// 로 만들면 그 경로를 커버할 수 있다.
+//
+// RestartContainer 는 HasDockerFallback() 검사가 없고 IsObserveOnly() 를 먼저 본다.
+// ═══════════════════════════════════════════════════════════════════════════
+
+namespace {
+
+class ContainerControllerObserveOnlyTest : public ::testing::Test {
+  protected:
+    void SetUp() override {
+        Mock_Logger = new MockLogger();
+        ON_CALL(*Mock_Logger, Get()).WillByDefault(Return(Mock_Logger));
+        ctl = new FakeCmdContainerController();
+    }
+    void TearDown() override {
+        delete ctl;
+        delete Mock_Logger;
+        Mock_Logger = nullptr;
+    }
+
+    // DOCKER observe-only container: HasDockerFallback()=false, IsObserveOnly()=true
+    std::shared_ptr<Container> AddObserveOnlyDocker(const std::string& name) {
+        auto c = std::make_shared<Container>(
+            name, name + "-image", "", name + "-ns", ContainerType::DOCKER);
+        c->SetObserveOnly(true);
+        EXPECT_TRUE(ctl->AddContainer(c));
+        return c;
+    }
+
+    // K3S container without docker fallback: HasDockerFallback()=false, IsObserveOnly()=true
+    std::shared_ptr<Container> AddObserveOnlyK3sNoFallback(const std::string& name) {
+        auto c = std::make_shared<Container>(
+            name, name + "-image", "/tmp/" + name + ".yaml", name + "-ns",
+            ContainerType::K3S);
+        c->SetDockerFallback(false);  // HasDockerFallback() = false
+        c->SetObserveOnly(true);
+        EXPECT_TRUE(ctl->AddContainer(c));
+        return c;
+    }
+
+    FakeCmdContainerController* ctl;
+};
+
+} // namespace
+
+// ── IsObserveOnly: StartContainer は false を返す (DOCKER タイプ) ──────────────
+
+TEST_F(ContainerControllerObserveOnlyTest, Start_ObserveOnlyDocker_ReturnsFalse) {
+    AddObserveOnlyDocker("obs1");
+    // HasDockerFallback=false → IsObserveOnly=true → return false (new branch)
+    EXPECT_FALSE(ctl->StartContainer("obs1"));
+    // No command should be issued
+    EXPECT_TRUE(ctl->run_cmds.empty());
+}
+
+TEST_F(ContainerControllerObserveOnlyTest, Stop_ObserveOnlyDocker_ReturnsFalse) {
+    AddObserveOnlyDocker("obs2");
+    // HasDockerFallback=false → IsObserveOnly=true → return false (new branch)
+    EXPECT_FALSE(ctl->StopContainer("obs2"));
+    EXPECT_TRUE(ctl->run_cmds.empty());
+}
+
+TEST_F(ContainerControllerObserveOnlyTest, Restart_ObserveOnlyDocker_ReturnsFalse) {
+    AddObserveOnlyDocker("obs3");
+    // RestartContainer checks IsObserveOnly first → return false (new branch)
+    EXPECT_FALSE(ctl->RestartContainer("obs3"));
+    EXPECT_TRUE(ctl->run_cmds.empty());
+}
+
+TEST_F(ContainerControllerObserveOnlyTest, Start_ObserveOnlyK3sNoFallback_ReturnsFalse) {
+    AddObserveOnlyK3sNoFallback("obs4");
+    EXPECT_FALSE(ctl->StartContainer("obs4"));
+    EXPECT_TRUE(ctl->run_cmds.empty());
+}
+
+TEST_F(ContainerControllerObserveOnlyTest, Stop_ObserveOnlyK3sNoFallback_ReturnsFalse) {
+    AddObserveOnlyK3sNoFallback("obs5");
+    EXPECT_FALSE(ctl->StopContainer("obs5"));
+    EXPECT_TRUE(ctl->run_cmds.empty());
+}
+
+TEST_F(ContainerControllerObserveOnlyTest, Restart_ObserveOnlyK3sNoFallback_ReturnsFalse) {
+    AddObserveOnlyK3sNoFallback("obs6");
+    EXPECT_FALSE(ctl->RestartContainer("obs6"));
+    EXPECT_TRUE(ctl->run_cmds.empty());
+}
+
+// GetContainerStatus/Logs on observe-only containers — these go through
+// the switch on ContainerType which has no IsObserveOnly guard, so they
+// issue real commands; just verify they don't crash.
+TEST_F(ContainerControllerObserveOnlyTest, GetStatus_ObserveOnlyDocker_IssuesDockerInspect) {
+    AddObserveOnlyDocker("obs7");
+    // No guard → goes to switch → docker inspect
+    ctl->default_rc = 0;
+    ctl->GetContainerStatus("obs7");
+    ASSERT_EQ(ctl->run_cmds.size(), 1u);
+    EXPECT_THAT(ctl->run_cmds[0], ::testing::HasSubstr("docker inspect"));
+}
 
 int main(int argc, char** argv) {
     ::testing::InitGoogleTest(&argc, argv);

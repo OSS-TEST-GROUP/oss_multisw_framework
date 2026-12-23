@@ -1,0 +1,192 @@
+# 차량 클러스터 server 보드(151)용 서비스 목록 — autoware 가 k3s(ArgoCD) 워크로드인 보드.
+# 이미지에 굽는 기본 목록(saved-service-list.yaml, docker 로 띄우는 보드용) 대신
+# SAVED_SERVICE_LIST / SAVED_REGISTRY_BACKUP 으로 보드에 둔다. 151: /home/beyhpc/oss/saved-service-list.yaml
+#
+version: 0.1
+
+# 151 (beyhpc) 보드 로컬 서비스 목록 — ext-ros2 가 SAVED_REGISTRY_BACKUP=/config 로 읽는다.
+#
+# 2026-10-25: docker 로 띄우던 autoware-{perception,decision,control} 항목을 뺐다.
+#   151 은 autoware 를 k3s(ArgoCD) 로 띄운다. 이 docker 항목을 lfc_monitor 에서 Start 하면
+#   adsw_manager 가 9/9 에 만든 옛 컨테이너를 `docker start` 로 그대로 살려(옛 인자·rviz:=true)
+#   k3s 파티션과 같은 ROS_DOMAIN_ID 에 두 벌이 뜬다. 옛 항목은 같은 디렉토리의
+#   saved-service-list.yaml.bak-*-docker-autoware 에 있다.
+#
+# 목록을 비우지 않는 이유: 로드에 실패하면 adsw_manager 는 ros2-sample-speclist.yaml(샘플)로
+# 폴백한다. MMF 자신의 컨테이너를 관찰 전용으로 두어 lfc_monitor 에 보이게 한다.
+specs:
+  - containers:
+      # 관찰 전용 — services 가 없어 복구 정책이 걸리지 않고, observe_only 로 Start/Stop 도 막는다
+      # (StopContainer 는 docker stop && docker rm 이라 정지가 아니라 삭제다).
+      - name: oss-mmf-core
+        image: "registry.obigo.com/oss/oss-mmf-core:latest"
+        container-type: "docker"
+        observe_only: true
+      - name: oss-mmf-ext-ros2
+        image: "registry.obigo.com/oss/oss-mmf-ext-ros2:latest"
+        container-type: "docker"
+        observe_only: true
+
+      # ── autoware 파티션 — k3s(ArgoCD) 우선, k3s 를 못 쓰면 docker 대체 ─────────────
+      # 상태: Pod 가 쥔 claim 잠금(/var/lib/oss-workload) 또는 docker 대체가 돌면 running,
+      #       아니면 Deployment readyReplicas(adsw-observer 읽기 전용 kubeconfig).
+      # 대체: claim 이 fallback_grace_sec 동안 비면 Pod 가 남긴 실행 스크립트·환경·이미지로
+      #       docker 에서 띄우고, Pod 가 돌아오면 내린다. 두 벌이 동시에 도는 것은 run 잠금이 막는다.
+      # Start/Stop 은 docker 대체에만 걸린다 — k3s 쪽은 ArgoCD(OTA)·scripts/autoware-map.sh 가 맡는다.
+      # 모드: 런처 Settings(domain.env 의 OSS_WORKLOAD_MODE) > 보드 환경 OSS_WORKLOAD_MODE > 항목의 workload_mode > docker.
+      #   docker 로 두면 기다리지 않고 바로 docker 로 띄운다(이미지는 아래 image). Pod 가 배치돼도
+      #   guard.sh 가 /var/lib/oss-workload/<W>.mode 를 보고 기다리기만 한다. 단 실행 스크립트·환경
+      #   (<W>.start.sh/.env)은 Pod 가 한 번은 남겨 둔 것이어야 한다 — 없으면 docker 목록
+      #   (saved-service-list.yaml)을 쓴다.
+      # 규약: deploy/k3s/_components/workload-guard/guard.sh
+      - name: autoware-perception
+        # 동기화 전(처음 한 번) 쓸 이미지. 이후엔 Pod 가 남긴 digest 를 받아 둔
+        # oss-fallback/autoware-perception:current 를 쓴다.
+        image: "ghcr.io/oss-test-group/autoware-partition:adsw-perception"
+        container-type: "k3s"
+        namespace: "adsw"
+        observe_only: true
+        docker_fallback: true
+        workload_mode: k3s   # 기본은 docker — 이 목록은 k3s 보드용
+        fallback_grace_sec: 120
+        entrypoint: "/ros_entrypoint.sh"
+        extra_args:
+          - "--network"
+          - "host"
+          - "--privileged"
+          # Pod 의 hostPID: true 와 같게 — 없으면 세 파티션의 ros2 launch 가 모두 PID 7 이 되어
+          # /launch_ros_7 이 겹치고, duplicated_node_checker ERROR 로 autonomous 가 막힌다(151 실측 2026-10-28).
+          - "--pid=host"
+          - "-v"
+          - "/dev/shm:/dev/shm"
+          - "-v"
+          - "${AUTOWARE_MAP_ROOT:-/home/beyhpc/autoware_map}:/autoware_map:ro"
+          # Pod 가 남긴 환경(맵 선택·도메인) — 마지막 OTA 때와 같은 맵으로 뜬다
+          - "--env-file"
+          - "/var/lib/oss-workload/autoware-perception.env"
+        command_args:
+          - "bash"
+          - "/var/lib/oss-workload/autoware-perception.start.sh"
+      - name: autoware-decision
+        # 동기화 전(처음 한 번) 쓸 이미지. 이후엔 Pod 가 남긴 digest 를 받아 둔
+        # oss-fallback/autoware-decision:current 를 쓴다.
+        image: "ghcr.io/oss-test-group/autoware-partition:adsw-decision"
+        container-type: "k3s"
+        namespace: "adsw"
+        observe_only: true
+        docker_fallback: true
+        workload_mode: k3s   # 기본은 docker — 이 목록은 k3s 보드용
+        fallback_grace_sec: 120
+        entrypoint: "/ros_entrypoint.sh"
+        extra_args:
+          - "--network"
+          - "host"
+          - "--privileged"
+          # Pod 의 hostPID: true 와 같게 — 없으면 세 파티션의 ros2 launch 가 모두 PID 7 이 되어
+          # /launch_ros_7 이 겹치고, duplicated_node_checker ERROR 로 autonomous 가 막힌다(151 실측 2026-10-28).
+          - "--pid=host"
+          - "-v"
+          - "/dev/shm:/dev/shm"
+          - "-v"
+          - "${AUTOWARE_MAP_ROOT:-/home/beyhpc/autoware_map}:/autoware_map:ro"
+          # Pod 가 남긴 환경(맵 선택·도메인) — 마지막 OTA 때와 같은 맵으로 뜬다
+          - "--env-file"
+          - "/var/lib/oss-workload/autoware-decision.env"
+        command_args:
+          - "bash"
+          - "/var/lib/oss-workload/autoware-decision.start.sh"
+      - name: autoware-control
+        # 동기화 전(처음 한 번) 쓸 이미지. 이후엔 Pod 가 남긴 digest 를 받아 둔
+        # oss-fallback/autoware-control:current 를 쓴다.
+        image: "ghcr.io/oss-test-group/autoware-partition:adsw-control"
+        container-type: "k3s"
+        namespace: "adsw"
+        observe_only: true
+        docker_fallback: true
+        workload_mode: k3s   # 기본은 docker — 이 목록은 k3s 보드용
+        fallback_grace_sec: 120
+        entrypoint: "/ros_entrypoint.sh"
+        extra_args:
+          - "--network"
+          - "host"
+          - "--privileged"
+          # Pod 의 hostPID: true 와 같게 — 없으면 세 파티션의 ros2 launch 가 모두 PID 7 이 되어
+          # /launch_ros_7 이 겹치고, duplicated_node_checker ERROR 로 autonomous 가 막힌다(151 실측 2026-10-28).
+          - "--pid=host"
+          - "-v"
+          - "/dev/shm:/dev/shm"
+          - "-v"
+          - "${AUTOWARE_MAP_ROOT:-/home/beyhpc/autoware_map}:/autoware_map:ro"
+          # Pod 가 남긴 환경(맵 선택·도메인) — 마지막 OTA 때와 같은 맵으로 뜬다
+          - "--env-file"
+          - "/var/lib/oss-workload/autoware-control.env"
+        command_args:
+          - "bash"
+          - "/var/lib/oss-workload/autoware-control.start.sh"
+
+      # ── CARLA 시뮬레이션용 autoware 컨테이너 3종 ──
+      - name: autoware-decision-carla
+        image: "ghcr.io/oss-test-group/autoware-partition:adsw-decision"
+        container-type: "docker"
+        extra_args:
+          - "--network"
+          - "host"
+          # k3s 항목과 같은 이유 — 컨테이너마다 ros2 launch 가 같은 PID 를 받아 /launch_ros_<PID> 가
+          # 겹치면 duplicated_node_checker 가 autonomous 를 막는다. --init 으로 뜨는 LFC 경로에서 특히.
+          - "--pid=host"
+          - "-e"
+          - "ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-42}"
+          - "-e"
+          - "IFACE=${CARLA_IFACE:-enP4p3s0}"
+          - "-e"
+          - "MAX_VEL=16.0"
+          - "-e"
+          - "LAT_ACC=3.0"
+          - "-v"
+          - "${CARLA_MAP:-/home/beyhpc/autoware_map/CTrack}:/autoware_map:ro"
+          - "-v"
+          - "${CARLA_BRIDGE_DIR:-/home/beyhpc/carla-autoware-test/autoware_bridge}:/carla:ro"
+          - "--entrypoint"
+          - "bash"
+        command_args:
+          - "/carla/run/partition/aw-decision.sh"
+      - name: autoware-perception-carla
+        image: "ghcr.io/oss-test-group/autoware-partition:adsw-perception"
+        container-type: "docker"
+        extra_args:
+          - "--network"
+          - "host"
+          - "--pid=host"
+          - "-e"
+          - "ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-42}"
+          - "-e"
+          - "IFACE=${CARLA_IFACE:-enP4p3s0}"
+          - "-v"
+          - "${CARLA_MAP:-/home/beyhpc/autoware_map/CTrack}:/autoware_map:ro"
+          - "-v"
+          - "${CARLA_BRIDGE_DIR:-/home/beyhpc/carla-autoware-test/autoware_bridge}:/carla:ro"
+          - "--entrypoint"
+          - "bash"
+        command_args:
+          - "/carla/run/partition/aw-perception.sh"
+      - name: autoware-control-carla
+        image: "ghcr.io/oss-test-group/autoware-partition:adsw-control"
+        container-type: "docker"
+        extra_args:
+          - "--network"
+          - "host"
+          - "--pid=host"
+          - "-e"
+          - "ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-42}"
+          - "-e"
+          - "IFACE=${CARLA_IFACE:-enP4p3s0}"
+          - "-e"
+          - "PID_OUT=2.5"
+          - "-v"
+          - "${CARLA_MAP:-/home/beyhpc/autoware_map/CTrack}:/autoware_map:ro"
+          - "-v"
+          - "${CARLA_BRIDGE_DIR:-/home/beyhpc/carla-autoware-test/autoware_bridge}:/carla:ro"
+          - "--entrypoint"
+          - "bash"
+        command_args:
+          - "/carla/run/partition/aw-control.sh"

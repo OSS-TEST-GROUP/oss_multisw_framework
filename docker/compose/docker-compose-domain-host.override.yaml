@@ -1,0 +1,26 @@
+# 호스트 도메인 파일을 ext-ros2 에 붙이는 compose 오버라이드 — 도메인을 바꿔서 **유지**해야 하는 보드만 쓴다.
+#
+#   docker compose -f docker-compose-integration.yaml \
+#                  [-f docker-compose-ros2-board.override.yaml] \
+#                  -f docker-compose-domain-host.override.yaml \
+#                  up -d mmf-core mmf-ext-ros2
+#
+# 이 파일이 없으면 ext-ros2 는 이미지 안의 /mmf-config-host/domain.env(DDS/ROS 42)를 쓴다. 런처
+# Settings 로 바꾼 값은 그 컨테이너 안에만 남고, 재생성하면 기본값으로 돌아간다.
+#
+# 이 파일을 더하면 호스트 /opt/mmf/config 가 **같은 경로**(/mmf-config-host)에 붙어 이미지 파일을 가린다:
+#   · 런처 Settings 변경이 호스트 domain.env 에 남는다 (domain_agent → docker.sock 헬퍼, 디렉토리는 root 755)
+#   · 호스트 oss-domain-apply(systemd path 유닛)가 그 변경을 보고 컨테이너를 새 도메인으로 재생성한다
+#   · compose `.env` 를 domain.env 심링크로 두면 손으로 띄울 때도 같은 도메인이 된다
+#
+# 붙이기 전에 호스트에 domain.env 를 먼저 둔다(통합 가이드 Step 2.2.0). 없으면 docker 가 빈 디렉토리를
+# 만들고, ext-ros2 는 예비 사본(/mmf-config/domain.env)으로 뜨며 경고를 남긴다.
+#
+# oss-domain-apply 는 compose 디렉토리에 이 파일이 있으면 재생성에도 함께 쓴다(compose_recreate).
+services:
+  mmf-ext-ros2:
+    volumes:
+      - ${MMF_DOMAIN_DIR:-/opt/mmf/config}:/mmf-config-host:rw
+    environment:
+      # domain_agent 가 컨테이너 안에서 못 쓸 때(호스트 디렉토리는 root 755) docker.sock 으로 쓰는 호스트 경로
+      - MMF_DOMAIN_HOST_ENV_FILE=${MMF_DOMAIN_DIR:-/opt/mmf/config}/domain.env

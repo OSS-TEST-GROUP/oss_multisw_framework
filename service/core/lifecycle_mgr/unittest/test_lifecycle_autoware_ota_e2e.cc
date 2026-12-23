@@ -95,6 +95,8 @@ public:
         return DDSMessageEndPoint::Initialize(participant_, publisher_, nullptr);
     }
 
+    bool WaitForMatch(int timeout_sec) { return E2EWaitWriterMatched(writer_, timeout_sec); }
+
 private:
     int domain_id_;
 
@@ -243,6 +245,7 @@ public:
             setenv("LD_LIBRARY_PATH", ld_path.c_str(), 1);
             setenv("FASTDDS_DEFAULT_PROFILES_FILE", fastdds_profile.c_str(), 1);
             setenv("ROS_DOMAIN_ID", domain_str.c_str(), 1);
+            E2EApplyChildRuntimeEnv();
             execl(MmfLfBin().c_str(), "lifecycle_mgr", nullptr);
             _exit(127);
         }
@@ -255,6 +258,7 @@ public:
             setenv("LD_LIBRARY_PATH", ld_path.c_str(), 1);
             setenv("FASTDDS_DEFAULT_PROFILES_FILE", fastdds_profile.c_str(), 1);
             setenv("ROS_DOMAIN_ID", domain_str.c_str(), 1);
+            E2EApplyChildRuntimeEnv();
             execl(MmfAdswBin().c_str(), "adsw_manager", nullptr);
             _exit(127);
         }
@@ -279,7 +283,10 @@ public:
             ADD_FAILURE() << "Failed to initialize SetModePublisher";
             return;
         }
-        std::this_thread::sleep_for(std::chrono::seconds(2));  // allow DDS discovery
+        if (!mode_pub->WaitForMatch(15)) {
+            ADD_FAILURE() << "SetModePublisher did not match lifecycle_mgr's reader within 15s";
+            return;
+        }
 
         // Send SetServiceModeRequest(OTA_MODE) to lifecycle_mgr
         mode_pub->SendOtaMode("logging_demo_main");

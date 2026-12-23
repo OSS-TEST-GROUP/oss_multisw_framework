@@ -12,6 +12,12 @@ namespace diagnostic_manager {
 class DiagnosticManager {
   public:
     DiagnosticManager();
+    DiagnosticManager(
+        std::shared_ptr<ServiceExecutor> service_executor,
+        std::shared_ptr<MessageTransmitter> message_transmitter,
+        std::shared_ptr<DiagInfoRegistry> diag_info_registry,
+        std::shared_ptr<DiagnosticAnalyzer> diagnostic_analyzer,
+        std::shared_ptr<DiagnosticPublisher> diagnostic_publisher);
     virtual ~DiagnosticManager();
 
     bool Initialize();

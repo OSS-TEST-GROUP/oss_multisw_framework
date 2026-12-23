@@ -103,3 +103,70 @@ TEST_F(AppStateReaderTest, OnDataAvailable_UpdatesLastReceivedTime_WhenValidSamp
     pub_part->delete_topic(topic);
     DomainParticipantFactory::get_instance()->delete_participant(pub_part);
 }
+
+// 앱은 같은 상태를 1 초마다 다시 보낸다 — 로그는 바뀔 때만 남기고, 수신 시각은 매번 갱신한다
+// (63 실측 2026-12-15: 같은 줄이 반복돼 ext-agl 로그가 3.5GB 까지 자랐다).
+TEST_F(AppStateReaderTest, OnDataAvailable_LogsOnlyWhenStateChanges) {
+    AppStateReader reader(participant, "dedup_app");
+
+    DomainParticipantQos pub_qos;
+    pub_qos.name("dedup_publisher");
+    DomainParticipant* pub_part =
+        DomainParticipantFactory::get_instance()->create_participant(0, pub_qos);
+    ASSERT_NE(pub_part, nullptr);
+    TypeSupport type(new std_msgs::msg::dds_::String_PubSubType());
+    type.register_type(pub_part);
+    Topic* topic = pub_part->create_topic(
+        "rt/app_status/dedup_app", type.get_type_name(), TOPIC_QOS_DEFAULT);
+    ASSERT_NE(topic, nullptr);
+    Publisher* publisher = pub_part->create_publisher(PUBLISHER_QOS_DEFAULT);
+    ASSERT_NE(publisher, nullptr);
+    DataWriterQos dw_qos = DATAWRITER_QOS_DEFAULT;
+    dw_qos.reliability().kind = RELIABLE_RELIABILITY_QOS;
+    dw_qos.history().kind = KEEP_LAST_HISTORY_QOS;
+    dw_qos.history().depth = 10;
+    DataWriter* writer = publisher->create_datawriter(topic, dw_qos);
+    ASSERT_NE(writer, nullptr);
+
+    PublicationMatchedStatus pub_status{};
+    auto deadline = steady_clock::now() + seconds(3);
+    while (steady_clock::now() < deadline) {
+        writer->get_publication_matched_status(pub_status);
+        if (pub_status.current_count > 0) break;
+        std::this_thread::sleep_for(milliseconds(50));
+    }
+    ASSERT_GT(pub_status.current_count, 0) << "Writer-Reader 매칭 실패";
+
+    testing::internal::CaptureStdout();
+    std::chrono::steady_clock::time_point last_seen = reader.GetLastReceivedTime();
+    int time_updates = 0;
+    for (const char* state : {"running", "running", "running", "stopped"}) {
+        std_msgs::msg::dds_::String_ msg;
+        msg.data(state);
+        ASSERT_EQ(writer->write(&msg), RETCODE_OK);
+        // 한 샘플씩 처리되기를 기다린다 — 수신 시각이 바뀌면 처리된 것이다
+        auto end = steady_clock::now() + seconds(2);
+        while (steady_clock::now() < end && reader.GetLastReceivedTime() == last_seen) {
+            std::this_thread::sleep_for(milliseconds(10));
+        }
+        if (reader.GetLastReceivedTime() != last_seen) {
+            ++time_updates;
+            last_seen = reader.GetLastReceivedTime();
+        }
+    }
+    const std::string out = testing::internal::GetCapturedStdout();
+
+    auto count = [&out](const std::string& needle) {
+        size_t n = 0;
+        for (size_t pos = out.find(needle); pos != std::string::npos; pos = out.find(needle, pos + 1)) ++n;
+        return n;
+    };
+    EXPECT_EQ(time_updates, 4) << "수신 시각은 샘플마다 갱신돼야 한다(감시 타임아웃 기준)";
+    EXPECT_EQ(count("[[dedup_app]] running"), 1u) << out;
+    EXPECT_EQ(count("[[dedup_app]] stopped"), 1u) << out;
+
+    publisher->delete_datawriter(writer);
+    pub_part->delete_publisher(publisher);
+    pub_part->delete_topic(topic);
+    DomainParticipantFactory::get_instance()->delete_participant(pub_part);
+}

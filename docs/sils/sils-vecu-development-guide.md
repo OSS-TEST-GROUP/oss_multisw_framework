@@ -1,302 +1,172 @@
-# SiLS vECU 개발 가이드 (libsils_vecu SDK)
+# SiLS vECU 개발 가이드 (`libsils_vecu` SDK & `vehicle_interface` 단일 vECU)
 
-이 문서는 **`libsils_vecu` SDK로 나만의 가상 ECU(vECU)를 개발·패키징·배포**하는 전체
-흐름을 단계별로 설명한다. core 를 전혀 건드리지 않고 ECU 하나를 만드는 것이 목표다.
+이 문서는 **SiLS 단일 vECU(`vehicle_interface`) 구조에서 백엔드(`IPlantBackend`)를 확장·연동**하거나, **`libsils_vecu` SDK로 커스텀 가상 ECU(vECU)를 개발·패키징·배포**하는 전체 흐름을 설명합니다.
 
-- **설계/경계 근거**: [sils-extension-model.md](sils-extension-model.md) (왜 이런 경계인가)
+- **설계/경계 근거**: [sils-extension-model.md](sils-extension-model.md) (SDK 확장 경계)
+- **Autoware 연동 사양**: [sils-vehicle-interface-autoware.md](sils-vehicle-interface-autoware.md)
+- **MORAI / CARLA 백엔드 사양**: [sils-morai-plant-adapter-design.md](sils-morai-plant-adapter-design.md), [sils-carla-plant-adapter-design.md](sils-carla-plant-adapter-design.md)
 - **아키텍처 전체**: [sils-virtual-ecu-architecture-v3.md](sils-virtual-ecu-architecture-v3.md)
-- **간단 퀵스타트**: [service/sils/examples/README.md](../../service/sils/examples/README.md)
-- **참조 구현**: [brake-ecu](../../service/sils/examples/brake-ecu/) (코드/FMU 플랜트),
-  [brake-ecu-native](../../service/sils/examples/brake-ecu-native/) (커스텀 DDS 타입)
+- **참조 구현**: [vehicle-interface](../../service/sils/examples/vehicle-interface/) (`vehicle_interface` 단일 vECU — `AutowareFastDdsAdapter` + `VehicleInterfaceCore` + `IPlantBackend`)
 
-이 가이드는 위 문서들을 대체하지 않고, **"처음부터 끝까지 실제로 만드는 절차"**로 엮는다.
+> **2026-11 아키텍처 전환 안내:** 과거 `brake-ecu`, `brake-ecu-native`, `steer-ecu`, `plainc-ecu`, `adaptive-ecu`, `classic-vecu` 등 다중 서브 ECU 예제와 Phase 1 VISS PoC 프로브는 모두 정리·제거되었으며, **단일 `vehicle_interface` vECU**와 Lockstep 외부 클록 마스터(`sils_clock_master`)만 유지됩니다.
 
 ---
 
-## 1. 큰 그림 — SDK가 주는 것 vs 내가 쓰는 것
+## 1. 큰 그림 — 현행 단일 vECU 구조 (`vehicle_interface`)
 
-vECU는 **작은 단일 프로세스 실행파일**이다. 자기 포트(behavior/plant/wire)를 만들어
-`sils::RunProbe`에 넘기면, 나머지(DDS·틱 루프·trace·종료)는 SDK가 소유한다.
+현행 SiLS vECU는 **하나의 독립 프로세스(`vehicle_interface`)**로 동작하며, 크게 3개의 계층으로 구성됩니다.
 
-| SDK(`sils_vecu`)가 소유 — 재사용 | 개발자가 작성 — ECU마다 |
-|---|---|
-| DDS participant/topic/writer + QoS | `IBehavior` (제어 로직) |
-| clock → behavior → publish → plant 틱 루프 | `IPlant` *(선택; 폐루프용)* |
-| JSONL trace 계약, 시그널 처리·teardown | `IWireCodec` *(기본 VISS 재사용 가능)* |
-| ConfigFromEnv (SILS_* 환경 파싱) | `main.cc` (~25줄), descriptor, Dockerfile |
+| 계층 | 주요 컴포넌트 (`service/sils/vecu/src/`) | 역할 |
+|---|---|---|
+| **상위 인터페이스 (Autoware)** | `autoware_fastdds_port.hpp` (`AutowareFastDdsAdapter`)<br>`autoware_mapping.hpp` | 외부 ROS 2 브리지 없이 FastDDS로 `rt/control/command/*` · `rt/autoware/engage` 7종을 직접 구독하고 `rt/vehicle/status/*` 7종을 직접 발행 |
+| **안전 제어 코어** | `vehicle_interface_core.hpp` (`VehicleInterfaceCore`) | 제어 보호·안전 코어: 200ms 워치독 Safe-Stop(`-3.0 m/s²`), 비상정지 우선(`-5.0 m/s²`), 조향각 클램프(`±0.6 rad`)·Rate Limiter(`1.5 rad/s`), 기어 인터록(`0.1 m/s`), 3단계 우선순위 아비트레이션 |
+| **하위 플랜트 추상화** | `plant_backend.hpp` (`IPlantBackend`)<br>`plant_backend_factory.hpp` (`MakePlantBackend`) | `SILS_BACKEND` 환경변수로 런타임 전환:<br>• `inprocess`: `InProcessPlantBackend` (내장 2DOF 물리)<br>• `morai`: `MoraiBackend` (`rt/ctrl_cmd`, `rt/lamps`, `rt/Ego_topic`)<br>• `carla`: `CarlaBackend` (`rt/carla/<role>/...`)<br>• `canonical`: `CanonicalDdsBackend` (`sils/ego/*` 호환) |
 
-### 헥사고날 포트 5개 (architecture v3 §11)
-| 포트 | 헤더 | 소유 | 커스텀 빈도 |
-|---|---|---|---|
-| `IClockSource` | `clock_source.hpp` | RunProbe 내부(SILS_CLOCK_MODE) | 거의 안 함 |
-| **`IBehavior`** | `behavior.hpp` | **주입** | 항상 |
-| **`IPlant`** | `plant.hpp` | **주입** | 폐루프면 |
-| `IScenario` | `scenario.hpp` | RunProbe 내부(SILS_SCENARIO) | 드묾 |
-| **`IWireCodec`** | `wire.hpp` | **주입** | 커스텀 타입일 때만 |
-
-`RunProbe` 시그니처:
-```cpp
-int RunProbe(const ProbeConfig& cfg,
-             std::unique_ptr<IBehavior> behavior,
-             std::unique_ptr<IPlant>    plant,   // nullptr = open loop
-             std::unique_ptr<IWireCodec> wire);
-```
-
-> **결합 모드 2가지.** 위는 **VISS 요청 모델**(요청 발행/응답, `RunProbe`). 시뮬레이터
-> (MORAI/AWSIM)와 폐루프로 붙는 vECU는 **플랜트 결합 모드**를 쓴다 — 버스에서 STATE를
-> 구독하고 ACTUATION을 발행(§7). **아래 §2~§6은 VISS 모델 기준**이고, 플랜트 결합은
-> §7을 참조. 둘 다 같은 SDK·같은 결정론 원칙을 공유한다.
+실행 루프 진입점은 `vehicle_interface_run.hpp`의 `RunVehicleInterfaceVecu()`이며, [service/sils/examples/vehicle-interface/src/main.cc](../../service/sils/examples/vehicle-interface/src/main.cc)가 이를 호출합니다.
 
 ---
 
-## 2. 개발 절차
+## 2. 신규 시뮬레이터 백엔드 추가 절차 (`IPlantBackend`)
 
-### Step 0 — 프로젝트 뼈대
-가장 빠른 시작은 `service/sils/examples/brake-ecu/`를 복사하는 것이다.
+새로운 시뮬레이터(또는 실차/HIL 게이트웨이)를 연동할 때는 Autoware 포트나 `VehicleInterfaceCore`를 수정할 필요 없이 **`IPlantBackend` 구현체만 추가**하면 됩니다.
 
-- **In-tree**(이 레포 안): 디렉터리를 [examples/CMakeLists.txt](../../service/sils/examples/CMakeLists.txt)에
-  `add_subdirectory(my-ecu)`로 추가. `sils_vecu` 타겟에 직접 링크되어 SDK 경계를 컴파일-검증.
-- **Out-of-tree**(별도 repo): `find_package(sils_vecu)` 후 동일 타겟 링크(T1-B install/export).
+### Step 1 — `IPlantBackend` 인터페이스 구현
 
-### Step 1 — `IBehavior` 구현 (필수)
-매 틱 무엇을 내보낼지 계산한다. **결정성이 핵심**(같은 입력 → 같은 출력, golden 재현).
+[`service/sils/vecu/src/plant_backend.hpp`](../../service/sils/vecu/src/plant_backend.hpp)에 정의된 순수 가상 인터페이스를 구현합니다 (`backends/my_sim_backend.hpp`).
 
 ```cpp
-#include "behavior.hpp"
-class MyBehavior : public sils::IBehavior {
+#pragma once
+#include "plant_backend.hpp"
+
+namespace sils::backends {
+
+class MySimBackend : public IPlantBackend {
 public:
-    sils::BehaviorOutput OnTick(const sils::BehaviorContext& ctx) override {
-        // ctx.tick_seq, ctx.sim_time_ns, ctx.staged_input_count, ctx.plant_feedback
-        double cmd = /* 제어 로직 (예: P 제어) */;
-        std::string req = /* 내부 VISS request json (wire가 envelope로 감쌈) */;
-        return { req, cmd };   // {request_json, value(trace/golden 비교값)}
+    const char* name() const override { return "mysim"; }
+
+    bool Initialize(std::string& error) override {
+        // FastDDS Participant/Writer/Reader 생성 (ApplySilsParticipantQos 필수 호출)
+        return true;
     }
-    const char* name() const override { return "my-behavior"; }
+
+    bool SendActuation(const VehicleActuationCommand& cmd) override {
+        // 정준 명령(cmd.acceleration, cmd.steering_tire_angle, cmd.gear 등)을
+        // 시뮬레이터 규격으로 단위/좌표계 변환 후 발행
+        return true;
+    }
+
+    std::vector<EgoStateSample> PollStates(int64_t dt_ns) override {
+        // 시뮬레이터 상태를 수신해 정준 SI 단위 EgoStateSample 로 변환하여 반환
+        return {};
+    }
+
+    void Shutdown() override {
+        // 생성한 FastDDS 엔티티 정리
+    }
 };
+
+} // namespace sils::backends
 ```
-- `ctx.plant_feedback`: 지난 틱의 플랜트 출력(폐루프 §9 L3).
-- `value`: trace `behavior_output`으로 기록되고 golden 비교 대상(§11 L2).
 
-### Step 2 — `IPlant` (선택, 폐루프면)
-세 가지 경로 중 택1:
+> **주의:** `Initialize()`에서 FastDDS `DomainParticipant`를 생성할 때는 반드시 `sils_participant_qos.hpp`의 `ApplySilsParticipantQos(pqos)`를 호출하여 TypeObject 전파를 비활성화해야 Autoware(Cyclone DDS)와의 상호운용 로그 오염을 막을 수 있습니다.
 
-| 경로 | 방법 | 언제 |
+### Step 2 — 단위 변환 계층 분리 (Anti-Corruption Layer)
+
+시뮬레이터 고유의 단위(deg/km/h, 좌/우회전 부호, 월드/로컬 좌표계)를 변환하는 로직은 `morai_mapping.hpp` / `carla_mapping.hpp`처럼 **DDS 의존성이 없는 순수 헤더**로 분리하여 단위 테스트가 가능하도록 작성합니다.
+
+### Step 3 — `PlantBackendFactory` 등록
+
+[`service/sils/vecu/src/plant_backend_factory.hpp`](../../service/sils/vecu/src/plant_backend_factory.hpp)의 `MakePlantBackend()`에 새 백엔드 분기(`SILS_BACKEND=mysim`)를 추가합니다. 신규 IDL이 필요한 경우 `idl/dds/ros2/<pkg>/msg/*.idl`을 추가하면 `sils_ros2_idl` 정적 라이브러리가 자동으로 컴파일해 링크합니다.
+
+---
+
+## 3. 환경 변수 계약 (`vehicle_interface` 런타임 설정)
+
+전체 환경변수 정의는 [`config.hpp`](../../service/sils/vecu/src/config.hpp), [`vehicle_interface_run.hpp`](../../service/sils/vecu/src/vehicle_interface_run.hpp), [`autoware_fastdds_port.hpp`](../../service/sils/vecu/src/autoware_fastdds_port.hpp), [`backends/morai_backend.hpp`](../../service/sils/vecu/src/backends/morai_backend.hpp), [`backends/carla_backend.hpp`](../../service/sils/vecu/src/backends/carla_backend.hpp)에 정의되어 있습니다.
+
+| env | 의미 | 기본값 |
 |---|---|---|
-| **open loop** | `plant = nullptr` | 물리 모델 불필요 |
-| **code** | `IPlant` 직접 구현 (`Reset/SetInputs/Step/output`) | 간단한 C++ 모델 |
-| **FMU** | `sils::MakeFmuPlant(cfg.fmu, err)` | 검증된 물리 모델(.fmu) |
-
-```cpp
-class MyPlant : public sils::IPlant {
-    void  Reset(double initial) override { x_ = initial; }
-    void  SetInputs(double command) override { u_ = command; } // 이번 틱 액추에이션
-    double Step(int64_t dt_ns) override { x_ += (u_ - drag_*x_)*Sec(dt_ns); return x_; }
-    double output() const override { return x_; }
-    const char* name() const override { return "my-plant"; }
-    const char* mode() const override { return "live"; }   // "live"|"replay"
-};
-```
-FMU 경로는 [sils-fmu-plant.md](sils-fmu-plant.md) 참고. FMU 지원은 `-DSILS_ENABLE_FMU`로 빌드.
-
-### Step 3 — `IWireCodec` 선택 (대개 재사용)
-- **내장 VISS/raw** (권장 기본): `sils::MakeWireCodec(cfg.wire_kind, cfg.response_topic_prefix)`.
-  DDS 타입·토픽 계약이 기본 probe와 **동일** → 상대편(responder/SUT) 무변경.
-- **커스텀 네이티브 타입**: 자체 IDL + `IWireCodec` 구현
-  ([brake-ecu-native](../../service/sils/examples/brake-ecu-native/)).
-  ⚠️ **이 경우만 DDS 타입/토픽 계약이 바뀌므로 상대편도 그 타입을 알아야 한다.**
-
-### Step 4 — `main.cc` (~25줄, 전체 프로그램)
-```cpp
-#include "config.hpp"      // sils::ConfigFromEnv / GetEnvDoubleOr
-#include "run_loop.hpp"    // sils::RunProbe
-#include "viss_wire.hpp"   // sils::MakeWireCodec (내장 wire 쓸 때)
-#include "my_behavior.hpp"
-#include "my_plant.hpp"
-
-int main() {
-    const sils::ProbeConfig cfg = sils::ConfigFromEnv();
-
-    // ECU 고유 knob은 SDK 헬퍼로 직접 읽는다 (SDK는 COMMON 계약만 소유)
-    const double gain = sils::GetEnvDoubleOr("MY_GAIN", 0.02);
-
-    auto behavior = std::make_unique<MyBehavior>(cfg.ctrl_kp, cfg.ctrl_setpoint);
-    auto plant    = std::make_unique<MyPlant>(gain, cfg.plant_drag);   // 또는 nullptr / MakeFmuPlant
-    auto wire     = sils::MakeWireCodec(cfg.wire_kind, cfg.response_topic_prefix);
-
-    return sils::RunProbe(cfg, std::move(behavior), std::move(plant), std::move(wire));
-}
-```
-
-### Step 5 — `CMakeLists.txt`
-```cmake
-add_executable(my_ecu src/main.cc)
-target_include_directories(my_ecu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(my_ecu PRIVATE sils_vecu sils_viss_idl)  # 내장 VISS wire 쓰면 sils_viss_idl
-install(TARGETS my_ecu RUNTIME DESTINATION bin)
-```
-
-### Step 6 — descriptor (env 계약)
-런타임 동작은 **전부 env 구동**이다. 아래는 `ProbeConfig` ↔ `SILS_*` 매핑(핵심 발췌,
-전체는 [config.hpp](../../service/sils/vecu/src/config.hpp)):
-
-| env | 필드 | 기본 | 의미 |
-|---|---|---|---|
-| `VISS_DDS_DOMAIN_ID` | domain_id | 0 | **SUT와 동일해야 함** |
-| `SILS_RUN_ID` | run_id | local | 런 식별자(trace) |
-| `SILS_VECU_INSTANCE_ID` | instance_id | viss-probe-1 | vECU 고유 id(participant명+trace) |
-| `SILS_TOPIC` | topic | /VIN/Vehicle | 계약 토픽 |
-| `SILS_VISS_PROBE_PERIOD_MS` | period_ms | 500 | 틱 주기 |
-| `SILS_CLOCK_MODE` | clock_mode | wall | wall\|lockstep |
-| `SILS_WIRE` | wire_kind | viss | viss\|raw |
-| `SILS_BEHAVIOR` | behavior_name | — | (기본 probe 팩토리 선택자) |
-| `SILS_CTRL_KP`/`SILS_CTRL_SETPOINT` | ctrl_* | 0.8/10.0 | 컨트롤러 |
-| `SILS_PLANT`/`SILS_PLANT_DRAG`/`SILS_PLANT_INIT` | plant_* | — | 플랜트 |
-| `SILS_SCENARIO`/`SILS_SCENARIO_FAULTS` | scenario_* | — | 결함 주입 |
-| (내 ECU 고유) | — | — | 예: `MY_GAIN` — SDK 헬퍼로 직접 읽음 |
-
-`descriptors/my_ecu.yaml`에 이 run 정의를 적어둔다(참고: [brake_probe.yaml](../../service/sils/examples/brake-ecu/descriptors/brake_probe.yaml)).
-
-### Step 7 — 패키징 (단일 프로세스 컨테이너)
-`entrypoint.sh` — 바이너리를 **PID 1로 exec**해 `docker stop`의 SIGTERM이 직접 닿게:
-```bash
-#!/bin/bash
-set -u
-export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-/oss/lib}"
-[ -x /oss/bin/my_ecu ] || { echo "FATAL: my_ecu missing" >&2; exit 1; }
-exec /oss/bin/my_ecu
-```
-Dockerfile은 `docker/Dockerfile.rel`의 `runtime-mmf-sils-vecu` 스테이지가 정석 예다
-(ubuntu:22.04 + FastDDS 런타임 + 바이너리 + entrypoint, **ROS2 없음**). 자체 예는
-[brake-ecu/Dockerfile](../../service/sils/examples/brake-ecu/Dockerfile).
+| `SILS_BACKEND` | 플랜트 백엔드 선택 (`inprocess` \| `morai` \| `carla` \| `canonical`) | `inprocess` |
+| `SILS_DOMAIN_ID` | 기본 DDS 도메인 (`SILS_DOMAIN_ID`→`DDS_DOMAIN_ID`→`ROS_DOMAIN_ID`→`0` 순서 3단계 조회) | `0` |
+| `SILS_RUN_ID` / `SILS_VECU_INSTANCE_ID` | JSONL trace 식별자 | `local` / `vehicle_interface` |
+| `SILS_PERIOD_MS` | WallClock 제어 주기 및 Lockstep `dt_ns` 폴백 (ms, `> 0`) | `500` (예: `20` = 50 Hz) |
+| `SILS_CLOCK_MODE` | 클록 소스 (`wall` \| `lockstep`) | `wall` |
+| `SILS_TICKS` | 최대 틱 수 (`0`이면 무한 루프) | `0` |
+| `SILS_VI_STEER_LIMIT` | 조향각 최대 절댓값 한계 (rad) | `0.6` |
+| `SILS_VI_MAX_STEER_RATE` | 조향각 속도 상한 (rad/s) | `1.5` |
+| `SILS_VI_MIN_ACCEL` / `SILS_VI_MAX_ACCEL` | 가감속도 한계 (m/s²) | `-5.0` / `3.0` |
+| `SILS_VI_SAFE_DECEL` | 워치독·미인게이지(Disengaged) 시 Safe-Stop 감속 크기 (m/s²) | `3.0` |
+| `SILS_VI_EMERGENCY_DECEL` | 비상정지(Emergency) 감속 크기 (m/s²) | `5.0` |
+| `SILS_VI_CMD_TIMEOUT_MS` | Autoware 명령 수신 워치독 타임아웃 (ms) | `200` |
+| `SILS_MORAI_MSG_PKG` / `_LONGL_CMD_TYPE` / `_STEER_MODE` | MORAI 메시지 패키지명 / 종방향 모드(`1`:페달, `2`:속도, `3`:가속도) / 조향 모드(`normalized` 등) | `morai_msgs` / `3` / 라디안 |
+| `SILS_CARLA_ROLE_NAME` / `_MAX_STEER_DEG` | CARLA 에이전트 `role_name` / 정규화 기준 최대 조향각(deg) | `ego_vehicle` / `40.107` |
 
 ---
 
-## 3. 실행·배포
+## 4. 빌드 및 컨테이너 패키징 (단일 바이너리 & 독립 이미지)
 
-### A. 로컬 단독 실행 (가장 빠른 확인)
-```bash
-VISS_DDS_DOMAIN_ID=0 SILS_RUN_ID=dev SILS_VECU_INSTANCE_ID=my-1 \
-MY_GAIN=0.02 ./output/x86_64/Debug/core/bin/my_ecu
-```
+### A. 단일 `vehicle_interface` 빌드
 
-### B. MMF lifecycle_mgr 연동 (경로 B — 실 오케스트레이션)
-`general/adsw_manager`가 컨테이너를 관리하고 `lifecycle_mgr`가 정책으로 기동한다.
-**ROS2 불필요.** 절차:
-
-1. 이미지 빌드 → `docker/build_local.sh`에 타겟 추가하거나 자체 Dockerfile로 `my-ecu:local`
-2. speclist에 등록 — [e2e/config/saved-service-list.yaml](../../service/extension/general/adsw_manager/e2e/config/saved-service-list.yaml)
-   형식으로 `containers[].image`/`extra_args`(env)/`services[].recovery` 지정
-3. `adsw_manager_general` + `lifecycle_mgr`를 같은 `MMF_DDS_DOMAIN_ID`에 기동
-
-핵심 동작(검증된 흐름):
-```
-adsw UpdateServiceList(container 등록)
-  → lifecycle_mgr 등록 → PolicyAlways(NOT_RUNNING→START, recovery:ALWAYS일 때)
-  → StartServiceRequest → adsw ContainerController → docker run my-ecu:local
-```
-- `recovery: ALWAYS` → 등록만 하면 **자동 기동**(트리거 불필요).
-- `recovery: MANUAL` → 운영자 ctrl 명령(CtrlStartContainer)이 있어야 기동.
-- 참조 e2e: [e2e/run_lifecycle_e2e.sh](../../service/extension/general/adsw_manager/e2e/run_lifecycle_e2e.sh)
-  (probe), [e2e/run_brake_e2e.sh](../../service/extension/general/adsw_manager/e2e/run_brake_e2e.sh) (brake).
-  두 변형은 speclist·이미지·env만 다르고 lifecycle_mgr·adsw·DDS 계약은 무변경.
-
----
-
-## 4. 검증 (충실도 레벨별)
-
-| 레벨 | 무엇 | 어떻게 |
-|---|---|---|
-| 빌드/타입 | 컴파일·링크·DDS 타입 | `./build.sh --build-sils` |
-| L0/L1 | trace 스키마 적합 | [conformance gate](../../tools/sils/conformance/gate.py) — schema→fidelity→parity, fail-closed |
-| L2 | behavior 결정성 | golden scenario 재현(같은 틱 입력 → 같은 `value` 열). **gate 밖 스테이지** — `compare_golden` 의 `MATCH` 가 증거이고 `fidelity_evidenced` 에 L2 는 안 뜬다 |
-| L3 | 폐루프 물리 | plant 연동 trace 비교 |
-| 타깃 | ARM64 동등성 | [sils-target-parity.md](sils-target-parity.md) |
-
-trace 스키마: [sils-trace-schema.md](sils-trace-schema.md) / `config/sils/trace-schema/v1.json`.
-
----
-
-## 5. 개발 체크리스트
-
-- [ ] `IBehavior::OnTick`이 **결정적**인가 (같은 ctx → 같은 출력)
-- [ ] 폐루프면 `IPlant` 3경로(code/FMU/none) 중 선택했는가
-- [ ] wire: 내장 VISS 재사용? 커스텀이면 **상대편 타입 계약도** 맞췄는가
-- [ ] `main.cc`가 `ConfigFromEnv` → 포트 조립 → `RunProbe` 형태인가
-- [ ] ECU 고유 knob은 `GetEnv*Or`로 직접 읽는가(SDK는 COMMON만)
-- [ ] descriptor에 env 계약 문서화 + `VISS_DDS_DOMAIN_ID`가 SUT와 일치하는가
-- [ ] entrypoint가 바이너리를 **PID 1로 exec**하는가(graceful stop)
-- [ ] conformance gate 통과하는가
-- [ ] (배포 시) speclist 등록 + recovery 정책(ALWAYS/MANUAL) 결정했는가
-
----
-
-## 6. 자주 하는 결정
-
-- **plant 없이 시작** → 배관부터 확인 후 폐루프 추가.
-- **wire는 내장 VISS 유지** → 상대편 계약 안 건드림. 커스텀 타입은 정말 필요할 때만.
-- **recovery: 스모크는 ALWAYS**(자동 기동), **정밀 start/stop 제어는 MANUAL**.
-- **core를 바꾸고 싶어지면** 멈추고 [sils-extension-model.md](sils-extension-model.md)를
-  다시 볼 것 — 대부분 포트 주입으로 해결된다(core 변경 불필요가 이 SDK의 목적).
-
----
-
-## 7. 플랜트 결합 모드 — MORAI/AWSIM 연동 (Option 2)
-
-§2~§6의 **VISS 요청 모델**과 달리, 시뮬레이터(MORAI/AWSIM)와 폐루프로 붙는 vECU는
-**버스 위 공유 세계**(authority=sim)에서 **STATE를 구독하고 ACTUATION을 발행**한다.
-플랜트가 in-process `IPlant`가 아니라 **DDS 버스 너머**에 있고, 폐루프는 시뮬레이터가
-버스에서 닫는다. 설계 근거·3안 비교: [sils-morai-plant-adapter-design.md](sils-morai-plant-adapter-design.md),
-토폴로지: [sils-morai-autoware-topology.html](sils-morai-autoware-topology.html) ①/④.
-
-### 두 모드 비교
-
-| | VISS 요청 (§2~§6) | 플랜트 결합 (이 절) |
-|---|---|---|
-| 진입점 | `RunProbe` (`run_loop.hpp`) | `sils_vecu_vehicle_probe` (`vehicle_probe_main.cc`, 독립) |
-| 방향 | 요청 발행 → 응답 | **STATE in → CONTROL out** |
-| DDS 타입 | `VissRequestTopic` | 정규 `EgoState` / `VehicleControl` (구조체) |
-| 코덱 | `IWireCodec` (`viss_wire.hpp`) | `VehicleWireCodec` (`vehicle_wire.hpp`) |
-| 토픽 선언 | 단일 토픽(`SILS_TOPIC`) | **채널맵**(`SILS_CHANNELMAP`, N채널 MIMO) |
-
-### 핵심 조각
-
-- **정규 계약** — [EgoState.idl](../../idl/dds/sils/EgoState.idl)(STATE in)·[VehicleControl.idl](../../idl/dds/sils/VehicleControl.idl)(ACTUATION out).
-  **SI 단위 고정**(m·rad·m/s·m/s²). 시뮬레이터가 자기 메시지를 이 정규 타입으로 **번역**한다
-  (anti-corruption layer). **MORAI→DDS 어댑터는 외부 컴포넌트**(SiLS가 만들지 않음); 그 어댑터가
-  deg→rad·km/h→m/s 변환을 소유한다. → vECU는 시뮬 종류와 무관하게 정규 타입만 본다.
-- **채널맵** — [config/sils/channelmap/*.yaml](../../config/sils/channelmap/). 채널마다
-  `name`(VSS path)·`dir`(in/out)·`topic`·`type`. `SILS_CHANNELMAP`로 지정, 비면 비활성.
-  **채널을 추가하면 MIMO 확장**(예: Autoware 제어 입력 채널 추가). 파서: `channel_map.hpp`.
-- **코덱** — `vehicle_wire.hpp`의 `VehicleWireCodec`: 생성 DDS 구조체 ↔ SDK POD
-  (`EgoStateSample`/`VehicleControlSample`) 변환. behavior/런타임은 POD만 보고 생성 타입 무의존.
-- **레퍼런스 실행파일** — `sils_vecu_vehicle_probe`(채널맵 구동 free-run 프로브),
-  `sils_ego_source`(테스트용 EgoState 발행 fixture, MORAI 없이 왕복 실증용).
-
-### 로컬 왕복 확인 (MORAI 없이)
+기본 `--build-sils` 빌드 실행 시 레거시 예제(`brake_ecu`)·PoC 프로브는 제외되었으며 **단일 `vehicle_interface` 바이너리**와 Lockstep 외부 클록 마스터(**`sils_clock_master`**)가 생성됩니다.
 
 ```bash
-export VISS_DDS_DOMAIN_ID=0 SILS_RUN_ID=rt
-# 터미널 A — vECU 프로브 (먼저 띄워 구독 준비)
-SILS_CHANNELMAP=config/sils/channelmap/ego-min.yaml <bin>/sils_vecu_vehicle_probe
-# 터미널 B — EgoState 소스 (1초 뒤 발행)
-<bin>/sils_ego_source --count 20 --rate-ms 100
+# 1) 프로젝트 루트에서 Release + SiLS 빌드 (Core 단계에서만 SiLS 빌드, Ext 중복 설치 방지)
+./build.sh --release --build-sils
+
+# 산출물 위치:
+# output/x86_64/Release/core/bin/vehicle_interface
+# output/x86_64/Release/core/bin/sils_clock_master
 ```
-프로브에 `state_received`(vx가 오름) → `control_published`(제어가 반응)가 흐르면 왕복 성립.
 
-### 성숙도 (2026-08 현재)
+### B. 로컬 단독 스모크 실행
 
-**S1~S5 전부 완료·머지**([plant-adapter §5](sils-morai-plant-adapter-design.md)):
+```bash
+# 내장 2DOF 물리 모델로 10틱 실행 확인
+SILS_BACKEND=inprocess SILS_TICKS=10 output/x86_64/Release/core/bin/vehicle_interface
+```
 
-- **S1 free-run** — 채널맵·정규 계약(EgoState/VehicleControl)·`VehicleWireCodec`·`RunVehicleProbe`·fixture, 폐루프 왕복 검증.
-- **S2 MIMO staged 읽기** — `SILS_STAGE_INPUT=1` 로 tick 경계 freeze + `BehaviorContext` 다중 채널 접근자.
-- **S3 lockstep** — `SILS_CLOCK_MODE=lockstep` 으로 `RunVehicleProbe` 가 ClockMaster barrier 참가.
-- **S4 conformance** — 버스 결합 trace 이벤트가 **trace schema v1 에 등록됨**(producer `vecu`/`sim_fixture`),
-  `evaluate.py` 의 `analyze_vehicle` 가 폐루프·결정론을 판정. 전용 bus verifier `sils_vecu_vehicle_verify`.
-- **S5 결함 주입** — `SILS_INPUT_FAULTS` (`drop`/`nan`/`oor`)를 tick 스케줄로 주입, `analyze_fault` 가 안전 저하를 판정.
+### C. 독립 도커 이미지 패키징 (`oss-mmf-sils-vecu`)
 
-**behavior 포트는 도입됐다** — `IVehicleBehavior`([vehicle_behavior.hpp](../../service/sils/vecu/src/vehicle_behavior.hpp))가
-제어 포트이고 `LongitudinalBehavior` 가 기본 구현이다. `RunVehicleProbe` 는 매 tick 주입된
-`IVehicleBehavior` 를 호출한다(state in → control out). 실제 ECU 는 이 인터페이스를 구현해 주입한다.
+`docker/Dockerfile.rel`의 `runtime-mmf-sils-vecu` 스테이지는 MMF Core/Ext 서비스와 분리하여 **`/oss/bin/vehicle_interface` 바이너리와 런타임 라이브러리만** 포함하는 경량 컨테이너를 생성합니다. ([docker/entrypoint/sils_vecu_entrypoint.sh](../../docker/entrypoint/sils_vecu_entrypoint.sh)가 PID 1로 `exec` 실행)
 
-**남은 항목**: Autoware 제어 입력(`control_cmd`→`ControlTarget`)과 실 브리지 #1 —
-[real-bridge-requirements](sils-real-bridge-requirements.md) 의 BR-C-1(clock) 답 확인 후 착수.
+```bash
+# 로컬 x86_64 단일 vECU 이미지 생성 (oss-mmf-sils-vecu:local)
+BUILD_TYPE=Release ./docker/build_local.sh --sils-vecu-only
+
+# 실행 예시 (MORAI 백엔드)
+docker run --rm --net=host --ipc=host \
+  -e SILS_BACKEND=morai \
+  -e SILS_DOMAIN_ID=42 \
+  -e SILS_PERIOD_MS=20 \
+  oss-mmf-sils-vecu:local
+```
+
+> 멀티아치(`x86_64` + `aarch64`) 레지스트리 배포 시 `INCLUDE_SILS_VECU=1 BUILD_TYPE=Release ./docker/build_multiarch.sh`를 사용하면 `oss-mmf-sils-vecu`도 함께 빌드·푸시됩니다. (MMF Core 및 Extension 이미지는 `Dockerfile.rel`에서 `vehicle_interface`를 자동 제외하므로 서로 섞이지 않습니다.)
+
+---
+
+## 5. 단위 및 FastDDS 통합 테스트
+
+```bash
+bash service/sils/examples/vehicle-interface/test/run_tests.sh
+```
+
+| 테스트 타깃 | 검증 내용 | 검증 항목 수 |
+|---|---|---|
+| `test_vehicle_interface_core` | 워치독(200ms), 비상제동, `!engaged` 직접 페달 차단, 조향 리미터(±0.6 rad, 1.5 rad/s), 기어 인터록(0.1 m/s) | 38 checks PASS |
+| `test_plant_backends_mapping` | MORAI(deg/km·h/페달/모드 1·2·3), CARLA(조향 부호 반전/쿼터니언 RPY) 순수 매핑 | 33 checks PASS |
+| `test_fastdds_integration` | InProcess, Mock MORAI Sim, Mock CARLA Sim 폐루프 및 3단계 도메인·`SILS_PERIOD_MS`·Lockstep 정리 통합 검증 | 47 checks PASS |
+| **합계** | | **118 checks PASS (Failures: 0)** |
+
+---
+
+## 6. 관련 아키텍처 및 계약 문서
+
+* `libsils_vecu` SDK(`sils::sils_vecu` INTERFACE 타깃)는 현재 `vehicle_interface` 실행기와 `sils_clock_master`를 위한 런타임·포트·IDL(`sils_tick_idl`, `sils_vehicle_idl`, `sils_ros2_idl`)에 집중되어 있으며, 과거 Phase 1 PoC(`RunProbe`, `sils_viss_idl`, `brake_ecu`, `SILS_ENABLE_FMU`)는 코드베이스에서 완전히 정리되었습니다.
+
+- Lockstep ClockMaster 상세: [sils-clock-master.md](sils-clock-master.md)
+- 타깃(ARM64) 동등성 검증: [sils-target-parity.md](sils-target-parity.md)
+- JSONL trace v1 계약: [sils-trace-schema.md](sils-trace-schema.md)
+
+---
+*최신 개정: 2026-11-25 — 단일 `vehicle_interface` vECU + `sils_clock_master` 중심 정리, 3단계 도메인 우선순위(`SILS_DOMAIN_ID`), `SILS_PERIOD_MS` 개명, 레거시 `brake_ecu`·VISS PoC·FMU 로더 제거 반영.*

@@ -23,6 +23,7 @@ add_executable(${PROJECT_NAME}
     AppStateHandlerTest.cpp
     DDSManagerTest.cpp
     AppControllerTest.cpp
+    K3sFallbackTest.cpp
     MainTest.cpp
     UpdateAppListHandlerTest.cpp
     ${GENERATED_LIFECYCLE_FILES}

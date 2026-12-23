@@ -16,6 +16,15 @@
 > 나란히 놓고 **우리 scope 를 색으로 구분**한 시각 요약 (SiLS 소유 / 우리가 만들 어댑터 /
 > 외부 오픈소스 / 외부 상용 / 클라우드). 정확한 내용은 이 `.md` 가 정본.
 >
+> **상태 (2026-11-16 개정)** — **단일 `vehicle_interface` vECU 및 4종 `IPlantBackend` 통합 완료.**
+> 과거 외부 브리지(`aw_control_target_bridge`·`aw_vehicle_status_bridge`·`aw_ego_state_bridge`) 분리 구조에서 Autoware FastDDS 직결(7 Sub/7 Pub) 및 `IPlantBackend` 내장 추상화로 전면 개편되었습니다.
+> - **InProcess 루프 (`inprocess`, 기본값)**: 2자유도 운동학 내장 플랜트로 외부 의존성 없는 즉시 폐루프 검증.
+> - **MORAI 루프 (`morai`)**: 내장 [`MoraiBackend`](../../service/sils/vecu/src/backends/morai_backend.hpp) 를 통해 FastDDS로 `rt/ctrl_cmd` · `rt/lamps` · `rt/Ego_topic` 직접 연동 (`deg↔rad`, `km/h↔m/s` 내장 변환).
+> - **CARLA 루프 (`carla`)**: 내장 [`CarlaBackend`](../../service/sils/vecu/src/backends/carla_backend.hpp) 를 통해 FastDDS로 `rt/carla/<role>/vehicle_*` 직접 연동.
+> - **Canonical / SS_v2 루프 (`canonical`)**: 내장 [`CanonicalDdsBackend`](../../service/sils/vecu/src/backends/canonical_dds_backend.hpp) + [`adapters/ss2`](../../adapters/ss2/README.md) (`ss2_ego_bridge`, `ss2_control_bridge`, `aw_localization_bridge`).
+> - 회귀 테스트(`service/sils/examples/vehicle-interface/test/run_tests.sh`) **112 checks PASS** (`test_fastdds_integration` 41 checks 포함).
+> - 빌드 및 Docker 분리: `--build-sils` 기본 빌드 시 `vehicle_interface` 단일 바이너리만 생성되며, `--sils-vecu-only` 로 `oss-mmf-sils-vecu` 단독 이미지 패키징.
+>
 > **상태 (2026-08-07)** — **1계단(배선) 종료.** SS_v2 → 어댑터 → 버스 → vECU 관통,
 > V2(Fast DDS 2.6↔3.x) ✅ · V1(프레임) ✅ VEHICLE · V3(클록) ✅ SIM·50 ms 고정 스텝
 > ([실측](evidence/ss2-stage1-verdict-2026-08-07.md)). B1-1·B1-2·B1-2b 조사 완료
@@ -188,56 +197,42 @@ if (plant.get("model") != "none" and plant.get("mode") == "live"
 
 ---
 
-## 3. 전체 그림 — 스위치되는 것과 안 되는 것
+## 3. 전체 그림 — 백엔드 스위칭 구조 (2026-11 현행 + 초기 Canonical 설계 비교)
 
 ```
-┌──────────────────────────── 외부 (SiLS 밖) ────────────────────────────┐
-│                                                                        │
-│   [루프 A]                              [루프 B]                       │
-│   MORAI                                 scenario_simulator_v2          │
-│   + MORAI 시나리오 러너                  + .xosc (Web.Auto Editor 저작) │
-│        │                                      │                        │
-│        ▼                                      ▼                        │
-│   MORAI 어댑터                          SS_v2 어댑터                    │
-│   (deg→rad, km/h→m/s,                  (rad·m/s² 이미 1:1,             │
-│    accel/brake 정규화)                   변환 거의 없음)                │
-│        │                                      │                        │
-└────────┼──────────────────────────────────────┼────────────────────────┘
-         │        ▲                             │        ▲
-         │        │       ◀── 여기가 스위치 지점 ──▶      │
-         ▼        │                             ▼        │
-┌─────────────────┴──────────────────────────────────────┴───────────────┐
-│  DDS 버스 — 정규 계약 (교체해도 안 바뀜)                                │
-│                                                                        │
-│    sils/ego/state    ──▶  EgoState        (SI: m, m/s, rad, rad/s)     │
-│    sils/ego/cmd  ◀──  VehicleControl  (SI: rad, m/s² signed)       │
-│                                                                        │
-├────────────────────────────────────────────────────────────────────────┤
-│  SiLS vECU  ── 동일 바이너리 · 동일 채널맵 · 재빌드 없음               │
-│    RunVehicleProbe → IVehicleBehavior → VehicleWireCodec               │
-│    IClockSource (wall | lockstep barrier 참가자)                        │
-├────────────────────────────────────────────────────────────────────────┤
-│  판정 — 동일 gate                                                       │
-│    trace.jsonl → validate_trace → evaluate(analyze_vehicle/lockstep)   │
-│                → gate.py → verdict.json / junit.xml                    │
-│    회귀: compare_golden  ⚠ golden 은 플랜트별로 격리 (§5)              │
-└────────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────── 플랜트 · 백엔드 계층 ───────────────────────────┐
+│                                                                             │
+│  [InProcess]      [루프 A: MORAI]      [CARLA]          [루프 B: SS_v2]     │
+│  2DOF 자체 모델    MORAI Sim (DDS)      CARLA Bridge     scenario_sim_v2    │
+│       ▲                ▲     │              ▲    │            ▲      │      │
+│       │                │     ▼              │    ▼            │      ▼      │
+│  (내장 모델)       (rt/ctrl_cmd,        (rt/carla/*)     adapters/ss2 3종   │
+│                    rt/Ego_topic)                         (sils/ego/state,cmd)│
+└───────┬────────────────┴─────┬──────────────┴────┬────────────┴──────┬──────┘
+        │     ◀── SILS_BACKEND=inprocess|morai|carla|canonical ──▶     │
+        ▼                      ▼                   ▼                   ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  단일 SiLS vECU: vehicle_interface (재빌드 없음 · env 만 전환)                │
+│    AutowareFastDdsAdapter (7 Sub / 7 Pub) ↔ VehicleInterfaceCore (ASIL B)   │
+│    ↔ IPlantBackend 4종 (InProcess · MoraiBackend · CarlaBackend · Canonical)│
+├─────────────────────────────────────────────────────────────────────────────┤
+│  판정 — conformance kit / vECU 회귀 112 checks (`run_tests.sh`)              │
+│    golden 회귀 시 compare_golden --plant 격리 규칙 그대로 유효 (§5)          │
+└─────────────────────────────────────────────────────────────────────────────┘
 ```
 
-### 왜 채널맵조차 안 바뀌는가
+### 왜 vECU 바이너리가 하나뿐인가
 
-토픽(`sils/ego/state`, `sils/ego/cmd`)이 **우리 것**이다. 어댑터가 우리 쪽으로 맞춰
-발행하므로, 시뮬레이터가 바뀌어도 vECU 가 보는 버스는 동일하다.
-[`config/sils/channelmap/ego-min.yaml`](../../config/sils/channelmap/ego-min.yaml) 그대로 쓴다.
+[`IPlantBackend`](../../service/sils/vecu/src/plant_backend.hpp) 추상화 덕분에 MORAI(`MoraiBackend`), CARLA(`CarlaBackend`), 2DOF(`InProcessPlantBackend`), SS_v2(`CanonicalDdsBackend` — `sils/ego/state`, `sils/ego/cmd` 호환)를 **동일한 `vehicle_interface` 바이너리 내부에서 `SILS_BACKEND` env 로 선택**할 수 있다. *(과거 `config/sils/channelmap/ego-min.yaml` 기반 분리 probe 는 단일 `vehicle_interface` 로 통합·정리되었다.)*
 
-### 근거 — 코드에 시뮬레이터가 새지 않는다
+### 초기 설계와의 대응 (과거 vs 현행)
 
-| 확인 | 결과 |
-|---|---|
-| `service/sils/` 로직에 `morai`/`awsim` 식별자 | **0건** (주석·CMake 코멘트에만 존재) |
-| 토픽 바인딩 | 코드가 아니라 config (`SILS_CHANNELMAP`) |
-| 단위 변환 | IDL 주석이 **어댑터 책임**으로 명시 ([EgoState.idl](../../idl/dds/sils/EgoState.idl)) |
-| lockstep barrier | 참가자 비종속 — `TickGrant` 구독 + `TickComplete{participant_id}` 응답이면 누구나 |
+| 항목 | 2026-08 초기 구상 | 2026-11 현행 구현 |
+|---|---|---|
+| MORAI 단위 변환 (`deg↔rad`, `km/h↔m/s`) | 외부 MORAI 어댑터 책임 | `vehicle_interface` 내장 **`MoraiBackend`** 직접 처리 |
+| Autoware 연동 | 외부 `aw_*_bridge` 3종 | `vehicle_interface` 내장 **`AutowareFastDdsAdapter`** (7 Sub/7 Pub) |
+| SS_v2 연동 | `sils_vecu_vehicle_probe` + 채널맵 | `SILS_BACKEND=canonical` + `adapters/ss2` 3종 (`ss2_ego_bridge`·`ss2_control_bridge`·`aw_localization_bridge`) |
+| lockstep barrier | `TickGrant` / `TickComplete` | `ClockSource` 유지 (`sils_clock_master` 빌드 시 `-DSILS_BUILD_LEGACY_TOOLS=ON`) |
 
 이미 한 번 스위치해봤다: `sils_ego_source`/`sils_control_source` fixture 가 "제3의 시뮬레이터"로
 같은 자리에 꽂혀 lockstep barrier 까지 돌았다(S3). **어댑터가 구현할 계약은 한 문장이다** —
@@ -583,8 +578,7 @@ stub 의 목적은 Autoware 흉내가 아니라 **블로킹 해제**다.
 
 ### 루프 A 의 단위 변환 함정 ⚠
 
-[EgoState.idl](../../idl/dds/sils/EgoState.idl) 주석이 명시적으로 경고한다 — MORAI 어댑터는
-**반드시** 변환해야 한다:
+[EgoState.idl](../../idl/dds/sils/EgoState.idl) 주석이 명시적으로 경고하는 단위 변환을 현재는 내장 `MoraiBackend`(`morai_backend.hpp`)가 **직접** 수행한다:
 
 | MORAI 원본 | 정규 | 누락 시 |
 |---|---|---|
@@ -592,7 +586,7 @@ stub 의 목적은 Autoware 흉내가 아니라 **블로킹 해제**다.
 | angular vel deg/s | rad/s | 〃 |
 | velocity km/h | m/s | 속도 판정 전면 오류 |
 
-**변환은 어댑터에만 산다.** vECU·Autoware 브리지는 정규값만 읽는다.
+**변환은 `MoraiBackend` 에 캡슐화된다.** 상위 `VehicleInterfaceCore`·`AutowareFastDdsAdapter` 는 SI 단위만 다룬다.
 
 ---
 

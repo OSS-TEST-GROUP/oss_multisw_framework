@@ -61,6 +61,7 @@ ROS_DOMAIN_ID=42
 ```bash
 bash docker/run-mmf.sh                                # 파일 → 없으면 42/42
 DDS_DOMAIN_ID=5 ROS_DOMAIN_ID=42 bash docker/run-mmf.sh   # 분리 운영
+# /opt/mmf/config/domain.env 는 docker-compose-domain-host.override.yaml 을 더한 보드에만 존재한다
 docker compose --env-file /opt/mmf/config/domain.env -f docker/compose/docker-compose-mmf.yaml up -d
 ```
 
@@ -78,15 +79,23 @@ docker compose --env-file /opt/mmf/config/domain.env -f docker/compose/docker-co
 
 ### 3-1. `oss-domain-apply` — 한 번에 반영 (권장)
 
+**사전 조건 — 세 가지가 갖춰져야 자동 적용이 동작한다**
+
+| 조건 | 내용 | 준비 방법 |
+|---|---|---|
+| **(i) 도메인 호스트 오버라이드** | 컴퓨트 보드(ROS2) compose 에 `docker-compose-domain-host.override.yaml` 이 포함돼야 한다. 이 파일이 호스트 `/opt/mmf/config` 를 ext-ros2 에 마운트하고, `domain_agent` 가 그 경로에 `domain.env` 를 기록한다. 없으면 Settings 변경이 컨테이너 안에만 남고 `oss-domain-apply` 가 호스트 파일 변경을 감지하지 못한다. | 통합 가이드 Step 2.2.0 · Step 2.2a 의 compose 명령 참조 |
+| **(ii) systemd 유닛 활성화** | `oss-domain-apply.path` 유닛은 ext-ros2/ext-agl 컨테이너가 기동할 때 `/opt/mmf/bin/oss-domain-apply` 와 함께 호스트에 설치된다. 단, **다음 재부팅 후**부터 활성화된다. 즉시 켜려면 아래 명령을 실행한다: | `sudo systemctl daemon-reload && sudo systemctl enable --now oss-domain-apply.path` |
+| **(iii) 재생성 필요** | `docker restart` 는 생성 당시의 env 를 재사용한다 — 도메인 파일만 바꾸고 restart 해도 옛 도메인으로 돌아온다. `oss-domain-apply` 가 stop+rm+recreate 를 순서대로 실행한다. | 아래 명령 또는 HMI Settings 변경 후 자동 발화 |
+
 ```bash
-sudo systemctl start oss-domain-apply     # 이 호스트의 플랫폼 컨테이너 재생성
-oss-domain-apply --dry-run                # 실행할 명령만 확인
+sudo systemctl start oss-domain-apply           # 이 호스트의 플랫폼 컨테이너 재생성
+sudo /opt/mmf/bin/oss-domain-apply --dry-run    # 실행할 명령만 확인 (스크립트는 PATH 외부)
 ```
 
 `oss-domain-apply.path` 유닛이 켜져 있으면 **도메인 파일이 바뀌는 순간 각 보드가 스스로**
 실행하므로 손으로 칠 필요가 없다. 두 보드가 각자 자기 호스트만 처리하고, 크로스-호스트
-조율은 필요 없다 — 런처가 81 의 파일을 쓰면 `domain_agent` 가 151 로 전파하고(실측 1초)
-양쪽 path 유닛이 각각 발화한다.
+조율은 필요 없다 — 런처가 HMI 보드의 파일을 쓰면 `domain_agent` 가 컴퓨트 보드로 전파하고(실측 1초)
+양쪽 path 유닛이 각각 발화한다. 재생성 순서: **컴퓨트 보드(core + ext-ros2) → HMI 보드(ext-agl) → Autoware/rviz2**(§3-2 참조).
 
 ### 3-2. 왜 순서가 있고, 왜 호스트에서 도는가
 
@@ -114,18 +123,46 @@ rviz2_panel)가 만들게 한다. `--children` 이 그 제거까지 해 준다.
 
 ### 3-3. 수동 재생성 (유닛이 없는 구 이미지)
 
+**compose 로 띄운 보드 (권장)**:
 ```bash
 # 도메인 파일이 정본이 되게 **마지막에** source 한다 — board.env 의 중복 키나
 # 사용자 셸 오염(~/.bashrc 의 export ROS_DOMAIN_ID=1)을 이기기 위해서다.
-set -a; . /etc/oss/compose/board.env 2>/dev/null; . /opt/mmf/config/domain.env; set +a
+set -a
+[ -f /etc/oss/compose/board.env ] && . /etc/oss/compose/board.env
+[ -f /opt/mmf/config/domain.env ] && . /opt/mmf/config/domain.env   # domain-host 오버라이드가 있는 보드만
+set +a
+
+# 컴퓨트 보드(ROS2) — 사용한 compose 파일 셋 그대로 force-recreate
+cd <compose 디렉토리>
+docker compose \
+  -f docker-compose-integration.yaml \
+  -f docker-compose-ros2-board.override.yaml \
+  -f docker-compose-domain-host.override.yaml \
+  up -d --force-recreate mmf-core mmf-ext-ros2
+
+# HMI 보드(AGL) — 같은 방식으로
+docker compose \
+  -f docker-compose-integration.yaml \
+  -f docker-compose-agl-board.override.yaml \
+  up -d --force-recreate mmf-ext-agl
+```
+
+**`docker run` 으로 직접 띄운 보드**:
+```bash
+# 도메인 파일이 정본이 되게 source 후 run 스크립트 실행
+set -a; . /opt/mmf/config/domain.env; set +a
 bash docker/run-mmf.sh        # core + ext-ros2
 bash docker/run-ext-agl.sh    # ext-agl
 ```
 
-> ⚠️ **셸 env 가 `--env-file` 을 이긴다** (compose 2.26 실측). 151 의 `~/.bashrc` 에
+> ⚠️ **셸 env 가 `--env-file` 을 이긴다** (compose 2.26 실측). 컴퓨트 보드의 `~/.bashrc` 에
 > `export ROS_DOMAIN_ID=1` 이 있어, 대화형 셸에서 `--env-file domain.env` 로 compose 를
 > 돌리면 **ROS 평면만 1** 이 되는 반쪽 적용이 발생했다(DDS 는 10, ROS 는 1). 위처럼
 > 도메인 파일을 셸에 마지막으로 적용하면 막을 수 있다.
+>
+> `/opt/mmf/config/domain.env` 는 `docker-compose-domain-host.override.yaml` 을 더한 보드에만
+> 존재한다. 오버라이드가 없는 보드는 도메인이 컨테이너 이미지 안에 있으므로 위 source 를 건너뛰고
+> 도메인을 compose 환경 변수로 직접 주입한다(`DDS_DOMAIN_ID=42 ROS_DOMAIN_ID=42 docker compose …`).
 
 런처의 `MmfRestarter` 는 이 사실을 그대로 보고한다 — 컨테이너의 두 평면 도메인을 읽어
 목표와 다르면 restart 를 시도하지 않고 `needsRecreate` + 재생성 명령을 안내한다.
@@ -175,8 +212,8 @@ rosbridge 가 보지 못했고, HMI 가 MMF 데이터를 전부 잃었다.
 그 경로를 `domain_agent` (`service/extension/ros2/ext_comm/domain_agent`) 가 잇는다:
 
 ```
-hmi_launcher(81) --ws--> rosbridge(151) --ROS 평면--> domain_agent(151)
-                                                       → /opt/mmf/config/domain.env
+hmi_launcher(HMI 보드) --ws--> rosbridge(컴퓨트 보드) --ROS 평면--> domain_agent(컴퓨트 보드)
+                                                                       → /opt/mmf/config/domain.env
 ```
 
 - 런처는 Apply 때 `/mmf/domain/set` (std_msgs/String) 에 `DDS_DOMAIN_ID=<n> ROS_DOMAIN_ID=<m>`
@@ -203,7 +240,8 @@ hmi_launcher(81) --ws--> rosbridge(151) --ROS 평면--> domain_agent(151)
 두 경로를 순서대로 시도한다:
 
 1. **direct** — 컨테이너 안에서 그 경로에 직접 쓸 수 있으면 그렇게 한다
-   (`run-mmf.sh`/compose 가 `/mmf-config` 를 마운트한 배포. 빠르고 docker 를 안 쓴다.)
+   (호스트 디렉토리를 안 붙여 이미지 안 `/mmf-config-host/domain.env` 를 쓰는 경우. 호스트 디렉토리는 root 755 라
+   마운트돼 있어도 보통 2번으로 간다.)
 2. **docker** — 못 쓰면 이미 마운트된 `docker.sock` 으로 짧게 뜨는 컨테이너에 호스트
    디렉토리를 붙여 쓴다. 본문은 **stdin** 으로만 넘겨 payload 로 인한 셸 주입이 없고,
    헬퍼 이미지는 **자기 이미지**라 보드에 반드시 존재한다. 호스트 도메인 디렉토리가
@@ -214,6 +252,23 @@ hmi_launcher(81) --ws--> rosbridge(151) --ROS 평면--> domain_agent(151)
 
 마운트가 없으면 상태 토픽의 `file_*` 도 읽을 수 없으므로 **읽기도 같은 통로**로 폴백한다
 (그러지 않으면 `file_dds=?` 만 나와 "반영됐는지" 를 알 수 없다).
+
+### 어느 도메인 파일을 쓰는가 — 이미지 기본, 필요하면 마운트
+
+도메인 파일 경로는 항상 `/mmf-config-host/domain.env` 다. 이미지에 기본값(42/42)이 들어 있고, 바꿔서
+유지해야 하는 보드만 `docker-compose-domain-host.override.yaml` 로 호스트 `/opt/mmf/config` 를 **같은 경로에**
+붙여 그 파일을 가린다. ext-ros2 엔트리포인트(`docker/entrypoint/select-domain-file.sh`)가 기동 때
+`MMF_DOMAIN_ENV_FILE` 을 정하고, domain_agent 와 adsw_manager 는 이 값을 읽는다.
+
+| 조건 | 사용하는 파일 | Settings 변경 |
+|---|---|---|
+| 오버라이드 없음 (기본) | 이미지 안 `/mmf-config-host/domain.env` (42/42) | 컨테이너 안에만 기록(direct), 재생성하면 기본값으로 돌아감 |
+| 오버라이드 + 호스트 `/opt/mmf/config/domain.env` 있음 | 같은 경로 = 호스트 파일 | 호스트 파일에 기록(docker 헬퍼) → `oss-domain-apply` 가 재생성 |
+| 오버라이드 + 호스트에 파일 없음 (빈 디렉토리가 붙음) | 예비 사본 `/mmf-config/domain.env` + 경고 로그 | 컨테이너 안에만 기록 |
+| `MMF_DOMAIN_ENV_FILE` 을 직접 줌 | 그 경로 | — |
+
+`oss-domain-apply` 는 compose 디렉토리에 오버라이드 파일이 있으면 재생성에도 함께 쓴다 — 손으로 띄운
+것과 재생성한 것이 같아야 하기 때문이다.
 
 ## 5-1. Autoware 컨테이너도 따라온다
 
@@ -259,6 +314,15 @@ Autoware 는 adsw_manager 가 Stop 시 `stop+rm`, Start 시 `run` 하므로 **MM
 # 컨테이너가 실제로 어느 평면에 있나
 docker inspect oss-mmf-core --format '{{range .Config.Env}}{{println .}}{{end}}' | grep DOMAIN
 
-# 도메인 파일 정본
+# 도메인 파일 정본 — docker-compose-domain-host.override.yaml 을 더한 보드에만 존재한다.
+# 오버라이드가 없으면 도메인 파일은 컨테이너 이미지 안에 있으므로 아래로 확인한다:
+#   docker exec oss-mmf-ext-ros2 cat /mmf-config-host/domain.env
 cat /opt/mmf/config/domain.env
+
+# domain_agent 적용 결과 (파일 값 vs 실행 중 값)
+# file_dds=N;file_ros=M;running_dds=N;running_ros=M;note=applied: ...
+docker exec oss-mmf-ext-ros2 \
+  rostopic echo /mmf/domain/state --once 2>/dev/null \
+  || docker exec oss-mmf-ext-ros2 \
+     cat /proc/1/environ 2>/dev/null | tr '\0' '\n' | grep DOMAIN
 ```

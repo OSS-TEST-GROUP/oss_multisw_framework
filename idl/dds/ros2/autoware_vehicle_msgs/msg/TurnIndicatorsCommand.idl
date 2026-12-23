@@ -1,0 +1,21 @@
+#ifndef __autoware_vehicle_msgs__msg__TurnIndicatorsCommand__idl__
+#define __autoware_vehicle_msgs__msg__TurnIndicatorsCommand__idl__
+
+#include "builtin_interfaces/msg/Time.idl"
+
+module autoware_vehicle_msgs {
+  module msg {
+    module TurnIndicatorsCommand_Constants {
+      const uint8 NO_COMMAND = 0;
+      const uint8 DISABLE = 1;
+      const uint8 ENABLE_LEFT = 2;
+      const uint8 ENABLE_RIGHT = 3;
+    };
+    struct TurnIndicatorsCommand {
+      builtin_interfaces::msg::Time stamp;
+      uint8 command;
+    };
+  };
+};
+
+#endif

@@ -20,7 +20,7 @@ class DDSTransmitter;
 
 class MessageQueue {
   public:
-    MessageQueue(DDSTransmitter* transmitter);
+    explicit MessageQueue(DDSTransmitter* transmitter);
     virtual ~MessageQueue() = default;
     void SendMessage(MsgType& message);
 

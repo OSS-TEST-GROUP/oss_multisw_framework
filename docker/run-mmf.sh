@@ -18,6 +18,8 @@
 #   DDS_DOMAIN_ID=5 ROS_DOMAIN_ID=42 bash run-mmf.sh   # 두 평면 분리 운영
 #   EXTROS2_IMG=oss-mmf-ext-ros2:diag2-local bash run-mmf.sh   # 로컬 이미지 오버라이드
 #   SAVED_SERVICE_LIST=~/adsw-service-list.yaml bash run-mmf.sh  # ext-ros2 서비스목록 bind-mount
+#   AUTOWARE_MAP_SET=sample-map-planning bash run-mmf.sh       # docker 로 띄우는 autoware 의 맵
+#   AUTOWARE_MAP_ROOT=/home/goasp/autoware_map AUTOWARE_MAP_SET=. bash run-mmf.sh  # 맵이 루트에 바로 있는 보드
 #
 # ⚠️ ext-ros2 는 반드시 아래 옵션과 함께 기동해야 한다:
 #   -v /var/run/docker.sock + --group-add <docker-gid>
@@ -114,6 +116,7 @@ echo "[run-mmf] stale-SHM sweep done"
 echo "[run-mmf] starting oss-mmf-core ..."
 docker run -d --name oss-mmf-core \
   --restart unless-stopped \
+  --log-opt max-size=50m --log-opt max-file=5 \
   --privileged --network host \
   --cap-add NET_RAW --cap-add NET_ADMIN \
   -v /dev/shm:/dev/shm \
@@ -122,6 +125,7 @@ docker run -d --name oss-mmf-core \
   -e MMF_DDS_DOMAIN_ID="$DDS_DOMAIN" \
   -e VISS_DDS_DOMAIN_ID="$DDS_DOMAIN" \
   -e HEARTBEAT_INTERVAL_SEC=3 \
+  -e VISS_PROVIDER_GRPC_ADDRESS \
   "$CORE_IMG"
 
 echo "[run-mmf] core 기동, DDS 준비 대기(12s) ..."
@@ -134,21 +138,46 @@ if [ -n "${SAVED_SERVICE_LIST:-}" ] && [ -f "${SAVED_SERVICE_LIST}" ]; then
   echo "[run-mmf] ext-ros2 saved-service-list 오버라이드: ${SAVED_SERVICE_LIST}"
 fi
 
+# k3s 우선 · docker 대체의 잠금·대체 정보 디렉토리 (deploy/k3s/_components/workload-guard).
+# k3s Pod 와 같은 호스트 경로를 써야 한다. 재부팅 뒤에도 남아야 해서 디스크에 둔다.
+mkdir -p /var/lib/oss-workload 2>/dev/null || sudo -n mkdir -p /var/lib/oss-workload || true
+# ext-ros2 는 ossuser(uid 1000)로 돌며 여기에 <W>.synced 를 쓴다 — /tmp 와 같은 sticky 1777
+chmod 1777 /var/lib/oss-workload 2>/dev/null || sudo -n chmod 1777 /var/lib/oss-workload || true
+
+# 도메인 파일: 호스트에 있으면 붙이고, 없으면 이미지 기본값(/mmf-config-host/domain.env)을 쓴다.
+DOMAIN_MOUNT=()
+if [ -f "$MMF_DOMAIN_ENV_FILE" ]; then
+  DOMAIN_MOUNT=(-v "$(dirname "$MMF_DOMAIN_ENV_FILE")":/mmf-config-host:rw
+                -e MMF_DOMAIN_ENV_FILE=/mmf-config-host/"$(basename "$MMF_DOMAIN_ENV_FILE")"
+                -e MMF_DOMAIN_HOST_ENV_FILE="$MMF_DOMAIN_ENV_FILE")
+else
+  echo "[run-mmf] 호스트 도메인 파일 없음($MMF_DOMAIN_ENV_FILE) — ext-ros2 이미지 기본값 사용"
+fi
+
 echo "[run-mmf] starting oss-mmf-ext-ros2 ..."
 docker run -d --name oss-mmf-ext-ros2 \
   --restart unless-stopped \
+  --log-opt max-size=50m --log-opt max-file=5 \
   --privileged --network host \
   --cap-add NET_RAW --cap-add NET_ADMIN \
   --group-add "$DOCKER_GID" \
   -v /dev/shm:/dev/shm \
   -v /var/run/docker.sock:/var/run/docker.sock \
-  -v "$(dirname "$MMF_DOMAIN_ENV_FILE")":/mmf-config:rw \
-  -e MMF_DOMAIN_ENV_FILE=/mmf-config/"$(basename "$MMF_DOMAIN_ENV_FILE")" \
+  -v /var/lib/oss-workload:/var/lib/oss-workload \
+  ${DOMAIN_MOUNT[@]+"${DOMAIN_MOUNT[@]}"} \
   ${SVC_MOUNT[@]+"${SVC_MOUNT[@]}"} \
   -e ROS_DOMAIN_ID="$ROS_DOMAIN" \
   -e DDS_DOMAIN_ID="$DDS_DOMAIN" \
   -e MMF_DDS_DOMAIN_ID="$DDS_DOMAIN" \
+  -e AUTOWARE_MAP_ROOT \
+  -e AUTOWARE_MAP_SET \
+  -e OSS_WORKLOAD_MODE \
   "$EXTROS2_IMG"
+# ↑ 값 없는 -e 는 이 셸에 설정돼 있을 때만 넘긴다. 없으면 adsw_manager 셸에서 비어 있고,
+#   saved-service-list.yaml 의 ${AUTOWARE_MAP_*:-기본값} 이 적용된다(기본 KCity_map_251231).
+#   OSS_WORKLOAD_MODE(k3s|docker) 도 같다 — 없으면 목록 항목의 workload_mode, 그것도 없으면 docker.
+#   단 런처 Settings 가 고른 모드(/mmf-config/domain.env 의 OSS_WORKLOAD_MODE)가 있으면 그것이 이긴다 — adsw_manager 가
+#   매 주기 읽으므로 재생성 없이 바뀐다.
 
 echo "[run-mmf] done."
 docker ps --format "  {{.Names}}\t{{.Image}}\t{{.Status}}" | grep -E "oss-mmf"

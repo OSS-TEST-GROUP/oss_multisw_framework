@@ -21,6 +21,7 @@
 | `how-to-file-an-issue.md` | 이슈를 **등록하는** 방법 (템플릿 선택·작성 요령·보안·제출 후 흐름) | 사용자·기여자 |
 | `tagging-rules-guide.md` | **태깅 룰** — 공개 Git 릴리스 태그(SemVer) + 컨테이너 레지스트리 이미지 태그 | 공동 개발 기관·담당자 |
 | `registry-robot-account-guide.md` | **레지스트리 로봇 계정** — Harbor 로봇 발급·권한·검증·credential 등록·교체 | 레지스트리·CI 담당자 |
+| `../releases/combinations.yaml` | **릴리스 조합 매니페스트** — 어느 저장소 버전끼리 맞는지 (MINOR 개별 상승 후 조합 추적) | 공동 개발 기관·담당자 |
 
 ---
 

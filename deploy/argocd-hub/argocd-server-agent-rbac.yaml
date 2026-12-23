@@ -1,0 +1,24 @@
+# hybrid hub 에서 argocd-server 가 agent 앱의 Application 을 update 해야 한다(upstream argo-cd/principal 이
+# argocd-server ClusterRole 에 규칙을 덧붙이는 것과 같은 권한). 그 ClusterRole 은 Argo CD 업그레이드
+# (install.yaml 재적용) 때 덮이므로 별도 ClusterRole/Binding 으로 둔다.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: argocd-server-agent-hybrid
+rules:
+  - apiGroups: ["argoproj.io"]
+    resources: ["applications"]
+    verbs: ["update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: argocd-server-agent-hybrid
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: argocd-server-agent-hybrid
+subjects:
+  - kind: ServiceAccount
+    name: argocd-server
+    namespace: argocd

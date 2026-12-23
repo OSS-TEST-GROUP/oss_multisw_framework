@@ -45,7 +45,7 @@ protected:
 };
 
 TEST_F(ServiceExecutorTest, Initialize_TC001) {
-
+    EXPECT_TRUE(ins->Initialize());
 }
 
 TEST_F(ServiceExecutorTest, StartStop_TC001) {
@@ -489,6 +489,80 @@ TEST_F(ServiceExecutorTest, GetTaskNums_TC001) {
     EXPECT_EQ(0U, ins->GetRequestTaskNum());
     EXPECT_EQ(0U, ins->GetIntervalTaskNum());
     EXPECT_EQ(0U, ins->GetOnceTaskNum());
+}
+
+TEST_F(ServiceExecutorTest, Worker_UnregisteredRequestInQueue_Coverage) {
+    class DummyReq : public RequestBase {};
+    auto dummy_req = std::make_shared<DummyReq>();
+
+    {
+        std::lock_guard<std::mutex> lk(ins->task_handling_lock_);
+        ins->task_request_queue_.push(dummy_req);
+    }
+
+    EXPECT_TRUE(ins->Start());
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    ins->Stop();
+}
+
+TEST_F(ServiceExecutorTest, Worker_TaskThrowsException_Coverage) {
+    class ThrowReq : public RequestBase {};
+    ThrowReq req;
+    ExecutorFunctionType throw_func = [](std::shared_ptr<RequestBase>) {
+        throw std::runtime_error("Task throw test");
+    };
+
+    Mock_ServiceTaskMock->use_internal_execute_ = false;
+    EXPECT_CALL(*Mock_ServiceTaskMock, Constructor(_, _, _, _)).WillRepeatedly(Return());
+    EXPECT_CALL(*Mock_ServiceTaskMock, Execute(_)).WillRepeatedly(::testing::Throw(std::runtime_error("Task throw test")));
+    EXPECT_CALL(*Mock_ServiceTaskMock, GetName()).WillRepeatedly(Return("ThrowTask"));
+
+    TaskID tid = ins->AddTask("ThrowTask", throw_func, req);
+    EXPECT_TRUE(tid >= 1);
+
+    EXPECT_TRUE(ins->Start());
+    ins->RequestTask(std::make_shared<ThrowReq>());
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    ins->Stop();
+}
+
+TEST_F(ServiceExecutorTest, Worker_IntervalTaskThrowsException_Coverage) {
+    ExecutorFunctionType throw_interval = [](std::shared_ptr<RequestBase>) {
+        throw std::runtime_error("Interval throw test");
+    };
+
+    Mock_ServiceTaskMock->use_internal_execute_ = false;
+    Mock_ServiceTaskMock->use_internal_task_id_ = true;
+    Mock_ServiceTaskMock->use_internal_interval_ = true;
+    Mock_ServiceTaskMock->use_internal_next_execution_time_ = true;
+
+    EXPECT_CALL(*Mock_ServiceTaskMock, Constructor(_, _, _, _)).WillRepeatedly(Return());
+    EXPECT_CALL(*Mock_ServiceTaskMock, Execute(_)).WillRepeatedly(::testing::Throw(std::runtime_error("Interval throw test")));
+    EXPECT_CALL(*Mock_ServiceTaskMock, GetName()).WillRepeatedly(Return("ThrowIntervalTask"));
+
+    TaskID tid = ins->AddTaskInterval("ThrowIntervalTask", throw_interval, 10ms);
+    EXPECT_TRUE(tid >= 1);
+
+    EXPECT_TRUE(ins->Start());
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    ins->Stop();
+}
+
+TEST_F(ServiceExecutorTest, Worker_IntervalTaskRemovedOrFuture_Coverage) {
+    ExecutorFunctionType dummy_func = [](std::shared_ptr<RequestBase>) {};
+    Mock_ServiceTaskMock->use_internal_task_id_ = true;
+    Mock_ServiceTaskMock->use_internal_interval_ = true;
+    Mock_ServiceTaskMock->use_internal_next_execution_time_ = true;
+    Mock_ServiceTaskMock->use_internal_execute_ = true;
+    EXPECT_CALL(*Mock_ServiceTaskMock, Constructor(_, _, _, _)).WillRepeatedly(Return());
+
+    TaskID tid1 = ins->AddTaskInterval("FutureTask", dummy_func, 10s);
+    TaskID tid2 = ins->AddTaskInterval("DeletedTask", dummy_func, 10ms);
+    ins->RemoveTask(tid2);
+
+    EXPECT_TRUE(ins->Start());
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    ins->Stop();
 }
 
 int main(int argc, char* argv[]) {

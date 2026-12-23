@@ -32,6 +32,8 @@ namespace adsw_manager::agl {
             eprosima::fastdds::dds::TypeSupport type_{nullptr};
 
             std::string app_name_;
+            // 마지막으로 로그에 남긴 상태 — 같은 상태가 반복되면 다시 찍지 않는다.
+            std::string last_state_;
 
             std::chrono::steady_clock::time_point last_received_time_;
             mutable std::mutex mutex_;

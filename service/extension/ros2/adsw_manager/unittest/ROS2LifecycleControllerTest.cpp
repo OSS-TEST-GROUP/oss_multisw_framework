@@ -23,11 +23,18 @@ using ::testing::Combine;
 static int system_stub_result = 0;
 static int system_call_count = 0;
 static std::string last_system_command = "";
+// Per-call result sequence: when non-empty, pop from front instead of using system_stub_result.
+static std::vector<int> system_per_call_results;
 extern "C" int system(const char* cmd) {
     if (cmd != nullptr) {
         last_system_command = cmd;
     }
     system_call_count++;
+    if (!system_per_call_results.empty()) {
+        int rc = system_per_call_results.front();
+        system_per_call_results.erase(system_per_call_results.begin());
+        return rc;
+    }
     return system_stub_result;
 }
 
@@ -36,10 +43,11 @@ protected:
     void SetUp() override {
         Mock_Logger = new MockLogger();
         ON_CALL(*Mock_Logger, Get()).WillByDefault(Return(Mock_Logger));
-           
+
         system_stub_result = 0;
         system_call_count = 0;
         last_system_command = "";
+        system_per_call_results.clear();
     }
     
     void TearDown() override {
@@ -266,7 +274,39 @@ TEST_F(ROS2LifecycleControllerTest, StopNode_AllEmpty) {
     EXPECT_TRUE(controller.StopNode("", "", ""));
 }
 
+// ── RestartNode: configure 성공 · activate 실패 경로 ────────────────────
+// system_per_call_results 로 호출별 반환값을 제어한다.
+//   call 1: deactivate  → 0 (실패 무시)
+//   call 2: cleanup     → 0 (실패 무시)
+//   call 3: configure   → 0 (성공 → continue)
+//   call 4: activate    → 1 (실패 → return false)
+// 이 경로는 `if (result != 0)` 의 activate 실패 분기를 커버한다.
+TEST_F(ROS2LifecycleControllerTest, RestartNodeFailureOnActivate_Real) {
+    system_per_call_results = {0, 0, 0, 1};
+    EXPECT_FALSE(controller.RestartNode(basecommand, package, nodename));
+    EXPECT_EQ(system_call_count, 4);
+    EXPECT_NE(last_system_command.find("activate"), std::string::npos);
+}
 
+// ── StartNode: configure 성공 · activate 실패 경로 ───────────────────────
+//   call 1: configure   → 0 (성공)
+//   call 2: activate    → 1 (실패 → return false)
+TEST_F(ROS2LifecycleControllerTest, StartNodeFailureOnActivate_Real) {
+    system_per_call_results = {0, 1};
+    EXPECT_FALSE(controller.StartNode(basecommand, package, nodename));
+    EXPECT_EQ(system_call_count, 2);
+    EXPECT_NE(last_system_command.find("activate"), std::string::npos);
+}
+
+// ── StopNode: deactivate 성공 · shutdown 실패 경로 ───────────────────────
+//   call 1: deactivate  → 0 (성공)
+//   call 2: shutdown    → 1 (실패 → return false)
+TEST_F(ROS2LifecycleControllerTest, StopNodeFailureOnShutdown_Real) {
+    system_per_call_results = {0, 1};
+    EXPECT_FALSE(controller.StopNode(basecommand, package, nodename));
+    EXPECT_EQ(system_call_count, 2);
+    EXPECT_NE(last_system_command.find("shutdown"), std::string::npos);
+}
 
 
 int main(int argc, char** argv) {

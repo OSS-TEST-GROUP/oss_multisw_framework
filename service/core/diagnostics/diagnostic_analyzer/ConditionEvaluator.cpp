@@ -519,4 +519,38 @@ std::set<T> ConditionEvaluator::ParseArrayValue(const std::string& operand) {
     return result;
 }
 
+std::string ConditionEvaluator::FormatMessage(const std::string& message_template) {
+    static const std::regex placeholder(R"(\{([A-Za-z_][A-Za-z0-9_]*\.[A-Za-z0-9_.\[\]]+)\})");
+
+    std::string result;
+    auto last = message_template.cbegin();
+    for (std::sregex_iterator it(message_template.begin(), message_template.end(), placeholder), end; it != end; ++it) {
+        const auto& match = *it;
+        result.append(last, match[0].first);
+        last = match[0].second;
+
+        VariantValue value;
+        std::string text = match[0].str();
+        if (data_manager_->FetchValueAsVariant(ResolveMessageName(match[1].str()), value)) {
+            std::visit([&text](const auto& v) {
+                using T = std::decay_t<decltype(v)>;
+                if constexpr (std::is_same_v<T, bool>) {
+                    text = v ? "true" : "false";
+                } else if constexpr (std::is_same_v<T, std::string>) {
+                    text = v;
+                } else if constexpr (std::is_integral_v<T> && !std::is_same_v<T, char> && !std::is_same_v<T, wchar_t>) {
+                    text = std::to_string(v);
+                } else if constexpr (std::is_floating_point_v<T>) {
+                    std::ostringstream oss;
+                    oss << v;
+                    text = oss.str();
+                }
+            }, value.value);
+        }
+        result += text;
+    }
+    result.append(last, message_template.cend());
+    return result;
+}
+
 }  // namespace diagnostic_manager

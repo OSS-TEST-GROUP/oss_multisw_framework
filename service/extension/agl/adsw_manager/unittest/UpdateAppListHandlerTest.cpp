@@ -1,4 +1,7 @@
 #include <gtest/gtest.h>
+#include <thread>
+#include <chrono>
+#include <atomic>
 #include <gmock/gmock.h>
 #include "TestPrinter.hpp"
 
@@ -111,4 +114,41 @@ TEST_F(UpdateAppListHandlerTest, Destructor_WhenNoReaderWriterOrTopics_DoesNotCr
     handler.reader_    = nullptr;
     handler.writer_    = nullptr;
 
+}
+
+// ============================================================================
+// RequestListener::on_data_available — 실제 수신 경로
+// ============================================================================
+//
+// 리스너는 UpdateAppListHandler.hpp 의 private 중첩 클래스다. Initialize() 가 DataReader 에 물려
+// 두지만, 어떤 테스트도 샘플을 실제로 흘려보내지 않아 on_data_available 본문
+// 6 줄이 통째로 미커버였다(UpdateAppListHandler.hpp 라인 커버리지 25%).
+//
+// ⚠ 이 핸들러만 방향이 반대다. 나머지 셋은 Request 를 구독하고 Response 를 발행하는데,
+//    UpdateAppListHandler 는 Request 를 **발행**하고 Response 를 **구독**한다
+//    (reader_ 가 res_topic_ 에 붙는다). 그래서 콜백 인자도 Response 다.
+TEST_F(UpdateAppListHandlerTest, RequestListener_DeliversSampleToCallback) {
+    std::atomic<int> hits{0};
+    UpdateAppListHandler::RequestCallback counting =
+        [&hits](const lifecyclemgr::UpdateServiceListResponse&) { ++hits; };
+
+    ASSERT_TRUE(test_handler.Initialize(participant_, publisher_, subscriber_, counting));
+    ASSERT_NE(nullptr, test_handler.res_topic_);
+
+    // 핸들러가 만든 그 토픽에 그대로 붙는다(타입·이름 불일치 여지를 없앤다).
+    DataWriter* writer =
+        publisher_->create_datawriter(test_handler.res_topic_, DATAWRITER_QOS_DEFAULT, nullptr);
+    ASSERT_NE(nullptr, writer);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));   // 디스커버리
+
+    lifecyclemgr::UpdateServiceListResponse resp;
+    ASSERT_EQ(RETCODE_OK, writer->write(static_cast<void*>(&resp)));
+
+    for (int i = 0; i < 100 && hits.load() == 0; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    EXPECT_GT(hits.load(), 0) << "리스너가 샘플을 전달하지 못했다";
+
+    publisher_->delete_datawriter(writer);
 }

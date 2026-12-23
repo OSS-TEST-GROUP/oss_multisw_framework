@@ -75,6 +75,9 @@ public:
     virtual bool WaitForNextTick(TickInfo& out) = 0;
     // The tick's work is done: lockstep replies TickComplete; wall is a no-op.
     virtual void TickDone(const TickInfo& tick) = 0;
+    // Release any DDS/clock resources created on a shared DomainParticipant before
+    // the participant itself is destroyed. Safe to call multiple times (idempotent).
+    virtual void Shutdown() {}
     virtual const char* mode() const = 0;
 };
 
@@ -158,7 +161,9 @@ public:
         msg.tick_seq(tick.seq);
         msg.participant_id(participant_id_);
         msg.status(0);
-        complete_writer_->write(&msg);
+        if (complete_writer_) {
+            complete_writer_->write(&msg);
+        }
         // Trace line matches evaluate.py's lockstep contract (§8.2): the adapter
         // owns emission of tick_complete since it knows when the ack is sent. Locked so
         // it can't interleave with a probe/listener trace line on another thread.
@@ -166,6 +171,40 @@ public:
         std::cout << "{\"run_id\":\"" << run_id_ << "\",\"instance_id\":\""
                   << participant_id_ << "\",\"event\":\"tick_complete\",\"tick_seq\":"
                   << tick.seq << ",\"sim_time_ns\":" << tick.sim_time_ns << "}" << std::endl;
+    }
+
+    // Explicit teardown on shared participant before participant deletion.
+    // Note: intentionally NOT called from ~LockstepClockSource() so legacy callers
+    // that invoke participant->delete_contained_entities() before clock.reset() stay safe.
+    void Shutdown() override {
+        if (!participant_) return;
+
+        if (grant_reader_) {
+            grant_reader_->set_listener(nullptr);
+            if (subscriber_) subscriber_->delete_datareader(grant_reader_);
+            grant_reader_ = nullptr;
+        }
+        if (complete_writer_) {
+            if (publisher_) publisher_->delete_datawriter(complete_writer_);
+            complete_writer_ = nullptr;
+        }
+        if (grant_topic_) {
+            participant_->delete_topic(grant_topic_);
+            grant_topic_ = nullptr;
+        }
+        if (complete_topic_) {
+            participant_->delete_topic(complete_topic_);
+            complete_topic_ = nullptr;
+        }
+        if (subscriber_) {
+            participant_->delete_subscriber(subscriber_);
+            subscriber_ = nullptr;
+        }
+        if (publisher_) {
+            participant_->delete_publisher(publisher_);
+            publisher_ = nullptr;
+        }
+        participant_ = nullptr;
     }
 
     const char* mode() const override { return "lockstep"; }

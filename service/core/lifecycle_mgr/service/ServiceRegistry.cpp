@@ -15,6 +15,15 @@ namespace lifecycle_manager {
 ServiceRegistry::ServiceRegistry() {}
 
 bool ServiceRegistry::UpdateServiceList(UpdateServiceListRequest* update){
+    return UpdateServiceListFrom(update, "");
+}
+
+bool ServiceRegistry::UpdateServiceListFrom(UpdateServiceListRequest* update,
+                                            const std::string& owner){
+
+    // 보통은 writer 가 매칭될 때(OwnerAppeared) 이미 알려져 있다. 매칭 이벤트보다 데이터가
+    // 먼저 오거나 매칭 경로가 없는 호출(테스트 등)도 같은 규칙을 타게 한다.
+    OwnerAppeared(owner);
 
     std::vector<lifecyclemgr::Service> *slist = &update->service_list();
     std::set<std::shared_ptr<Service>> service_set;
@@ -61,9 +70,19 @@ bool ServiceRegistry::UpdateServiceList(UpdateServiceListRequest* update){
             }
         }
     }
-    if (group.empty()) {
+    // 이름이 겹치는 그룹이 없으면 같은 participant 가 전에 등록한 그룹을 쓴다. 빈 목록은 이
+    // 경로로만 그룹을 찾을 수 있다 (223 보드: autoware-* 목록이 빈 목록으로 바뀐 사례).
+    if (group.empty() && !owner.empty()) {
+        group = groupOfOwner(owner);
+    }
+    // 빈 목록으로 새 그룹을 만들지 않는다 — 예전에는 빈 목록마다 빈 그룹이 늘었다.
+    if (group.empty() && !slist->empty()) {
         group = newGroup();
         AddGroup(group);
+    }
+    if (!group.empty() && !owner.empty()) {
+        std::lock_guard<std::mutex> lock_guard(lock_mutex_);
+        group_owner_[group] = owner;
     }
 
     for( auto svc = slist->begin(); svc != slist->end(); ++svc ){
@@ -92,6 +111,22 @@ bool ServiceRegistry::UpdateServiceList(UpdateServiceListRequest* update){
         }
         service_set.insert(service);
         service->Print();
+    }
+
+    // adsw_manager(ros2·agl) 는 매번 자기 서비스 전체 목록을 보낸다. 같은 그룹에 남아 있는데
+    // 이번 목록에 없는 서비스는 adsw 가 더는 모르는 것이다. 지우지 않으면 lifecycle_mgr 이
+    // GetServiceState 로 계속 묻고(adsw: "Service not found"), 응답이 없으니 RUNNING 이 아닌
+    // 채로 total 에만 잡혀 "At least one service is not alive" 경고가 영구히 난다.
+    // 그룹을 찾았다면(이름 겹침 또는 같은 participant) 빈 목록이어도 그 그룹을 목록대로 맞춘다.
+    // owner 를 모르는 빈 목록은 group 이 비어 있어 여기 오지 않는다.
+    if (!group.empty()) {
+        std::set<std::string> incoming;
+        for (const auto& svc : *slist) {
+            incoming.insert(svc.name());
+        }
+        for (const auto& name : PruneGroup(group, incoming)) {
+            LOG_INFO("ServiceRegistry: removed service no longer reported by adsw_manager: " << name);
+        }
     }
 
     std::shared_ptr<DDSTransmitter> transmitter = LifecycleFactory::GetInstance()->GetTransmitter();
@@ -159,7 +194,129 @@ void ServiceRegistry::RemoveService(const std::string& name) {
         services_.erase(it);
     }
 
-    // need to remove from group
+    for (auto& group : groups_) {
+        vectorRemove(*group.second, name);
+    }
+}
+
+std::vector<std::string> ServiceRegistry::PruneGroup(const std::string& group,
+                                                     const std::set<std::string>& keep) {
+    std::lock_guard<std::mutex> lock_guard(lock_mutex_);
+
+    std::vector<std::string> removed;
+    std::shared_ptr<std::vector<std::string>> group_ptr = getGroup(group);
+    if (group_ptr == nullptr) {
+        return removed;
+    }
+
+    for (const auto& name : *group_ptr) {
+        if (keep.find(name) == keep.end()) {
+            removed.push_back(name);
+        }
+    }
+    for (const auto& name : removed) {
+        vectorRemove(*group_ptr, name);
+        services_.erase(name);
+    }
+    // 빈 그룹은 StateMonitor::RequestGetState 가 front() 로 읽으므로 남기지 않는다.
+    if (group_ptr->empty()) {
+        groups_.erase(group);
+        auto owner_it = group_owner_.find(group);
+        if (owner_it != group_owner_.end()) {
+            gone_owners_.erase(owner_it->second);
+            group_owner_.erase(owner_it);
+        }
+    }
+    return removed;
+}
+
+void ServiceRegistry::OwnerAppeared(const std::string& owner) {
+    if (owner.empty()) {
+        return;
+    }
+    bool is_new_owner = false;
+    {
+        std::lock_guard<std::mutex> lock_guard(lock_mutex_);
+        is_new_owner = appear_seq_.emplace(owner, ++owner_seq_).second;
+        alive_owners_.insert(owner);
+    }
+    // 새 participant = 새로 뜬(또는 재시작한) adsw_manager. 끊긴 옛 participant 의 그룹은
+    // 이제 아무도 책임지지 않는다. ros2 adsw 는 서비스가 0개면 목록을 아예 보내지 않으므로
+    // (HasRecoveryChanged 가 false) 목록 수신이 아니라 writer 매칭으로 판단해야 한다.
+    if (is_new_owner) {
+        pruneGoneOwners();
+    }
+}
+
+void ServiceRegistry::MarkOwnerGone(const std::string& owner) {
+    if (owner.empty()) {
+        return;
+    }
+    bool has_replacement = false;
+    {
+        std::lock_guard<std::mutex> lock_guard(lock_mutex_);
+        alive_owners_.erase(owner);
+
+        bool owns_group = false;
+        for (const auto& kv : group_owner_) {
+            if (kv.second == owner) {
+                owns_group = true;
+                break;
+            }
+        }
+        if (!owns_group) {
+            return;
+        }
+        gone_owners_.insert(owner);
+
+        // 재시작한 adsw 의 새 writer 가 옛 writer 의 lease 만료보다 먼저 매칭될 수 있다.
+        // 이 owner 보다 나중에 나타났고 아직 그룹이 없는 살아 있는 owner 가 있으면 그것이
+        // 대체자다. 그룹이 있는 owner(예: 다른 보드의 agl adsw)는 대체자로 보지 않는다.
+        std::set<std::string> owners_with_group;
+        for (const auto& kv : group_owner_) {
+            owners_with_group.insert(kv.second);
+        }
+        const auto gone_seq_it = appear_seq_.find(owner);
+        const uint64_t gone_seq = (gone_seq_it != appear_seq_.end()) ? gone_seq_it->second : 0;
+        for (const auto& alive : alive_owners_) {
+            auto seq_it = appear_seq_.find(alive);
+            if (seq_it != appear_seq_.end() && seq_it->second > gone_seq &&
+                owners_with_group.count(alive) == 0) {
+                has_replacement = true;
+                break;
+            }
+        }
+    }
+    if (has_replacement) {
+        pruneGoneOwners();
+    }
+}
+
+std::string ServiceRegistry::groupOfOwner(const std::string& owner) {
+    std::lock_guard<std::mutex> lock_guard(lock_mutex_);
+    for (const auto& kv : group_owner_) {
+        if (kv.second == owner) {
+            return kv.first;
+        }
+    }
+    return "";
+}
+
+void ServiceRegistry::pruneGoneOwners() {
+    std::vector<std::string> stale_groups;
+    {
+        std::lock_guard<std::mutex> lock_guard(lock_mutex_);
+        for (const auto& kv : group_owner_) {
+            if (gone_owners_.count(kv.second) != 0) {
+                stale_groups.push_back(kv.first);
+            }
+        }
+    }
+    for (const auto& group : stale_groups) {
+        for (const auto& name : PruneGroup(group, {})) {
+            LOG_INFO("ServiceRegistry: removed service of disconnected adsw_manager: " << name);
+        }
+    }
 }
 
 std::shared_ptr<Service> ServiceRegistry::GetService(const std::string& name) {

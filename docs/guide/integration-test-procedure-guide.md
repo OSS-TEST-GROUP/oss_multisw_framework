@@ -31,199 +31,39 @@
 
 ## 2. 사전 준비 및 서비스 기동 절차
 
-### Step 2.0: Orin 보드 AGL 이미지 플래싱 및 초기 인스톨 (최초 1회)
+### Step 2.0: Orin 보드 이미지 플래싱 및 초기 셋업 (최초 1회)
 
 > 이 단계는 **Orin 타겟 보드를 처음 준비할 때만** 수행한다. 이미 구동 중인 보드는 Step 2.3 으로 간다.
 > x86_64 대체 환경에는 해당하지 않는다.
 
-AGL Yocto 이미지(`agl-ivi-demo-flutter`)에 **통합 compose 구성 일체가 베이크**되어 있다
-(`oss-integration-compose` 패키지, 2026-08-10 기준 이미지). 따라서 플래싱한 보드에서는
-Step 2.3 의 파일 배치·오버라이드 지정이 **대부분 불필요**하고, 부팅하면 서비스가 자동으로
-기동된다.
+#### Step 2.0.1: 플래싱 · 프로비저닝 — **HMI 문서가 정본**
 
-| 이미지에 이미 들어 있는 것 | 보드 경로 |
-|---|---|
-| 통합 compose + 보드 오버라이드 | `/etc/oss/compose/docker-compose-integration.yaml`, `…-agl-board.override.yaml` |
-| 보드 런타임 env (`HMI_RUNTIME_UID=1001`, `DOCKER_GID=999`, `ROS_DOMAIN_ID=42`) | `/etc/oss/compose/board.env` |
-| AGL 서비스 목록 | `/opt/adsw/config/agl-service-list.yaml` |
-| DDS 도메인 파일 | `/opt/mmf/config/domain.env` |
-| 부팅 기동 유닛 / 프로비저닝 CLI | `oss-integration.service` / `oss-provision` |
-| **컨테이너용 NVIDIA(Tegra) GL 스테이징** — 부팅 시 자동 (`ExecStartPre`) | `oss-nv-gl-stage` → `/opt/nv-gl` |
-| **베이크된 컨테이너 3종**(`:provision`) — ext-agl · hmi_launcher · rviz2. 첫 부팅에 `docker load` 후 **`:latest` 로 태깅** → **오프라인 기동** | `/opt/oss/images/{oss-mmf-ext-agl,oss-hmi-launcher,rviz2-agl}.tar.zst`, `oss-container-preload` |
-| 서비스 목록 2벌 (활성=minimal: 런처만 / full: 모니터 3종 포함) | `/usr/share/oss/agl-service-list.{minimal,full}.yaml` |
-| **k3s** `v1.28.7+k3s1` + server/agent 유닛 (**둘 다 비활성** — 역할은 프로비저닝에서) | `/usr/local/bin/k3s`, `k3s.service`, `k3s-agent.service` |
-| Docker 25.0.3 + **Compose v2.26.0** | — |
-| 화면 방향 **가로(landscape) 기본** | — |
-| **AGL 홈스크린 유지** (`flutter-ics-homescreen`) — 배경(BACKGROUND) 역할 | 런처가 NORMAL 풀화면으로 그 위를 100% 덮는다 |
+플래싱과 보드 브링업은 HMI 업무이며, 절차의 정본은 다음 문서다:
 
-> [!NOTE]
-> **AGL 홈스크린은 제거하지 않는다** (2026-08-10 실측으로 확정). agl-compositor 는 출력에
-> BACKGROUND surface 가 없으면 black curtain 을 걷지 않아 **화면이 완전히 검어진다**.
-> 런처를 `--window-type BG` 로 띄워 홈스크린을 없앨 수도 있지만, 그러면 rviz2 실행 중
-> 런처가 터치를 받지 못해(포커스가 cage 에 잔류) 패널로 rviz2 를 정지할 수 없다.
-> 근거: `oss_hmi_app/docs/rviz2/board-launcher-fullscreen-guide.md` 4절.
+> 📄 **`oss_hmi_app/docs/board/flashing-setup.md`**
 
-#### Step 2.0.1: 이미지 플래싱
+여기서는 통합 테스트에 필요한 전제만 요약한다 — 상세 명령·트러블슈팅은 위 문서를 본다.
 
-이미지는 AGL 빌드 에이전트(`agl_image_agent`)가 생성한 tegraflash 번들이다
-(meta-oss `feature/jetson-aiml-trout-20.0.3`). 상세 절차는 해당 저장소의
-`docs/guides/jetson-agx-orin-flash-ubuntu.md` 를 따르고, 요약하면 다음과 같다.
+| 알아야 할 것 | 요지 | 상세 |
+|---|---|---|
+| **이미지에 다 들어 있다** | AGL Yocto 이미지(`agl-ivi-demo-flutter`)에 통합 compose·서비스 목록·부팅 유닛·프로비저닝 CLI·NVIDIA GL 스테이징·**컨테이너 3종**이 베이크된다(`oss-integration-compose`). 따라서 Step 2.3 의 파일 배치·오버라이드 지정이 **보드에서는 불필요**하고, 부팅하면 스택이 자동 기동된다 | 해당 문서 2절 |
+| **태그 정책** | 베이크는 `:provision`, 운영은 `:latest`. 첫 부팅에 `oss-container-preload` 가 `docker load` 후 `:latest` 로 태깅해 **오프라인 기동**을 만든다. compose·서비스 목록은 전부 `:latest` 참조 | 2-1 절 |
+| **환경 의존 값은 하나** | rosbridge(MMF) 주소뿐이다 — `oss-provision --rosbridge <2세부HW-IP>`. 이미지 재빌드 없이 언제든 다시 실행 가능 (`oss-provision --status` 로 현재 값 확인) | 3절 |
+| **레지스트리 자격증명** | `/etc/oss/registry-token`(0600, Harbor 로봇 `robot$oss+oss-ci`) 은 이미지에 굽지 않는다 → **매 플래시 후 보드에 1회 배치** | 3절 |
+| **BACKGROUND 슬롯의 주인은 런처** | `flutter-ics-homescreen` 은 비활성 출하이고 런처가 `--window-type BG` 로 뜬다. 화면이 검거나 좌측 1080px 만 그리면 이 경합 문제다 | 2절 · 8-1 절 |
+| **컨테이너 갱신은 재생성까지** | `oss-integration` 은 `up -d --no-recreate` 라 pull 만으로는 화면이 안 바뀐다 → `oss-provision` 이 제거·재생성·검증까지 한다 | 5절 |
+| **원복** | `oss-provision --factory-reset` 이 프로비저닝이 바꾼 것만 되돌린다 — **재플래싱 불필요** | 6절 |
 
-```bash
-# 개발 PC(Ubuntu/Debian) 에서
-sudo apt install -y python3 lbzip2 libxml2-utils
-sudo systemctl stop ModemManager            # USB 점유 해제 (Return value 8 예방)
-
-mkdir -p ~/jetson-flash && cd ~/jetson-flash
-tar xzf agl-ivi-demo-flutter-p3737-0000-p3701-0005.rootfs-<빌드ID>.tegraflash.tar.gz
-
-# 보드를 Force Recovery 로 진입시킨 뒤(FC REC 버튼 누른 채 전원/리셋) USB-C 연결
-lsusb | grep -i nvidia                      # 0955:7023 등 APX 장치가 보여야 한다
-sudo ./doflash.sh 2>&1 | tee flash-$(date +%Y%m%d-%H%M%S).log
-```
-
-##### 컨테이너 태그 정책 — `:provision`(베이크) → `:latest`(운영)
-
-| 시점 | 동작 |
-|---|---|
-| **Yocto 빌드** | 레지스트리의 **`:provision`** 3종을 `/opt/oss/images/*.tar.zst` 로 굽는다 (약 774MB) |
-| **첫 부팅** (`oss-container-preload.service`) | `docker load` → **`docker tag …:provision …:latest`** — 운영 태그를 오프라인에서 만든다 |
-| **프로비저닝** (`oss-provision`) | 레지스트리에서 **`:latest`** 를 pull 해 최신본으로 갱신 |
-
-`:provision` 태그는 보드에 남겨 둔다 — "이미지에 구워진 기준선"이라 롤백·추적에 쓴다
-(`docker images` 에 같은 IMAGE ID 로 두 줄 보이지만 디스크는 1회분).
-compose·서비스 목록은 모두 **`:latest`** 를 참조하므로, 오프라인 첫 부팅과 온라인 갱신이
-**같은 태그 하나로** 동작한다 (목록을 다시 쓰거나 태그를 바꿀 필요 없음).
-
-#### Step 2.0.2: 첫 부팅 후 인스톨
-
-> [!IMPORTANT]
-> 프로비저닝 전에는 **AGL 기본 홈스크린이 보이는 것이 정상**이다 (컨테이너 런처 이미지를
-> 아직 레지스트리에서 받지 않은 상태). `oss-provision` 후 런처가 그 위를 풀화면으로 덮는다.
-> 화면이 **완전히 검다면** 홈스크린이 기동하지 않은 것이므로
-> `systemctl status flutter-ics-homescreen` 을 확인한다(§Step 2.0.3 트러블슈팅).
+통합 테스트를 시작하기 전 최소 확인:
 
 ```bash
 ssh root@<보드IP>
-
-# 1) rootfs 확장 (플래싱 직후 1회 — 컨테이너 이미지가 수 GB 이므로 반드시 수행)
-df -h /                                     # 17G 등으로 작게 나오면 필요
-resize2fs /dev/mmcblk0p1
-df -h /                                     # ~55G 확인
-
-# 2) (선택, 권장) 레지스트리 로봇 토큰 배치 — 이후 프로비저닝이 **무인**이 된다
-#    자격증명은 이미지에 굽지 않으므로 보드에서 1회 배치한다. 파일 권한을 반드시 죈다.
-install -d -m 0700 /etc/oss
-printf '%s' '<robot-token>' > /etc/oss/registry-token
-chmod 600 /etc/oss/registry-token
-#   ※ 계정은 Harbor 로봇 계정 `robot$oss+oss-ci` 를 기본으로 쓴다(pull 전용).
-#     다른 계정이면 REGISTRY_USER 로 덮는다: REGISTRY_USER='robot$xxx' oss-provision …
-#     토큰을 두지 않으면 oss-provision 이 대화형 docker login 으로 넘어간다.
-#     (oss 프로젝트가 public 인 동안은 익명 pull 도 동작한다)
-
-# 3) ⭐ 프로비저닝 — 런처 config(rosbridge IP) + 로그인 + pull + 스택 기동을 한 번에
-oss-provision --rosbridge <2세부HW-IP>
-#   IP 만 주면 ws://IP:9090 으로 확장된다. host:port 나 완전한 ws:// URL 도 받는다.
-#   런처 config·설정 디렉토리·소유권(uid 1001)은 **이미지가 이미 갖추고 있어** 수동
-#   mkdir/chown 이 필요 없다 (2026-08-12 기준 이미지).
+systemctl status oss-integration      # active (exited) 가 정상 (Type=oneshot)
+docker ps                             # oss-mmf-ext-agl, hmi_launcher 가 running
+oss-provision --status                # rosbridge URL 이 2세부 HW 를 가리키는지
 ```
 
-> [!CAUTION]
-> **토큰 취급** — `/etc/oss/registry-token` 은 이미지에 포함되지 않는다(보드마다 배치).
-> 셸 히스토리에 남기지 않으려면 위처럼 `printf` 로 쓰거나, 개발 PC 에서
-> `scp token.txt root@<보드>:/etc/oss/registry-token && ssh root@<보드> chmod 600 …` 로 옮긴다.
-> 토큰이 유출되면 Harbor 에서 로봇 계정을 재발급하고 보드의 파일을 교체한다.
-> 임시로 1회만 쓰려면 파일 대신 환경변수도 된다: `REGISTRY_TOKEN=… oss-provision --rosbridge …`
-
-> [!TIP]
-> 환경 의존 값이 rosbridge URL **하나로 모여 있다.** 네트워크가 바뀌거나 새 보드를 셋업할
-> 때 이미지를 다시 만들 필요 없이 `oss-provision --rosbridge <IP>` 만 다시 실행하면 된다.
-> 현재 값 확인은 `oss-provision --status`.
-
-`oss-provision` 이 수행하는 일:
-1. `--rosbridge` 를 주면 런처 config 의 rosbridge URL 갱신 (+ `/cfg` 사본·소유권 정리)
-2. `docker login registry.obigo.com` — 로봇 토큰(`/etc/oss/registry-token` 또는
-   `REGISTRY_TOKEN`)이 있으면 **무인**, 없으면 대화형 (oss 프로젝트가 public 이면 익명 pull)
-3. `mmf-ext-agl` · **런처**(서비스 목록의 태그를 읽어 자동 선택) · 모니터 앱 · `rviz2-agl` pull
-4. 서비스 목록을 **full** 로 전환 (베이크 이미지는 minimal=런처만으로 출하 — 이전 목록은 `.bak`)
-5. `oss-integration.service` 재시작 → 스택 기동
-
-완료되면 화면에 **hmi_launcher 가 표출**된다. 이후 재부팅은 로컬 이미지 캐시와
-`restart: unless-stopped` 로 **오프라인에서도 자동 복원**된다.
-
-#### Step 2.0.3: 검증
-
-```bash
-systemctl status oss-integration     # active (exited) 가 정상 (Type=oneshot)
-docker ps                            # oss-mmf-ext-agl, hmi_launcher 확인
-docker compose version               # Docker Compose version v2.26.0
-
-# 베이크 컨테이너 적재 + :latest 태깅 확인 (오프라인 기동의 근거)
-systemctl status oss-container-preload   # active (exited) 가 정상
-docker images | grep -E 'oss-mmf-ext-agl|oss-hmi-launcher|rviz2-agl'
-#  기대: 각 repo 가 :provision 과 :latest **두 줄**(같은 IMAGE ID = 디스크 1회분)
-
-# GPU 경로 확인 — 스테이징된 GL 스택과 런처의 EGL 상태
-ls /opt/nv-gl/libEGL_nvidia.so.0     # 없으면: systemctl restart oss-integration (ExecStartPre 재실행)
-docker logs hmi_launcher 2>&1 | grep -iE 'WAYLAND_DISPLAY|MESA-LOADER|libEGL warning'
-#  기대: `WAYLAND_DISPLAY=wayland-0` 한 줄만. `MESA-LOADER … failed` 가 보이면
-#  GL 스택이 컨테이너에 주입되지 않은 것 → 아래 트러블슈팅 참조
-
-# 화면 캡처로 확인 (원격에서도 실제 IVI 화면 그대로 확인 가능)
-sudo -u agl-driver env XDG_RUNTIME_DIR=/run/user/1001 WAYLAND_DISPLAY=wayland-0 agl-screenshooter
-ls /tmp/agl-screenshot-*.png
-```
-
-##### 트러블슈팅 — 화면/GPU (보드 실측 2026-08-10)
-
-| 증상 | 원인 | 해결 |
-|---|---|---|
-| 런처는 `docker ps` 에 보이는데 **화면이 검다** | 출력에 BACKGROUND surface 가 없다 | 2026-08-13 이후 이미지는 **런처가 BG 롤**을 맡는다 — `docker inspect hmi_launcher --format '{{.Args}}'` 에 `--window-type BG` 가 있어야 한다. 없으면 서비스 목록의 `command_args` 확인. 구 이미지라면 AGL 홈스크린이 BG 를 맡으므로 `systemctl start flutter-ics-homescreen` |
-| 런처가 **좌측 1080px 만** 그리거나 기동 15초 뒤 사라짐 (`xdg_surface geometry (1080x1712) is larger than … (1920x1080)`) | AGL 홈스크린이 켜져 있다 — 세로 1080x1920 전용이라 가로 출력에서 activation area 를 1080x1712 로 고정한다 | `systemctl disable --now flutter-ics-homescreen` + 런처를 `--window-type BG` 로. 2026-08-13 이후 이미지는 기본 적용 |
-| 홈스크린·런처가 **둘 다 크래시 루프** (`agl_shell extension already in use by other shell client`) | 두 클라이언트가 BG 슬롯을 다툰다. 죽은 클라이언트가 슬롯을 잡은 채 남는다 | 홈스크린을 끄고 `systemctl restart agl-compositor` 로 슬롯을 비운 뒤 `docker rm -f hmi_launcher` (adsw_manager 가 재생성) |
-| 로그에 `libEGL warning: MESA-LOADER: failed to retrieve device information` / `egl: failed to create dri2 screen` | 컨테이너에 **Tegra 유저스페이스 GL 이 없어** glvnd 가 mesa 로 폴백. `--device /dev/dri` 는 커널 노드 접근권만 준다 | `/opt/nv-gl` 스테이징 확인 + 서비스 목록에 `LD_LIBRARY_PATH=/opt/nv-gl`, `/opt/nv-gl`·glvnd·egl_external_platform.d 마운트가 있는지 확인 |
-| 로그 첫 줄이 `[INFO] WAYLAND_DISPLAY=` (빈 값) | 소켓 디렉토리만 마운트되고 `XDG_RUNTIME_DIR`/`WAYLAND_DISPLAY` env 가 없어 컴포지터에 붙지 못함 | 서비스 목록의 env 2종 확인 |
-| 런처 UI 는 뜨는데 rviz2 실행 후 **타일·Stop 이 무반응** | 런처가 BG 롤이라 입력 포커스가 cage 에 잔류 (BG 구성의 알려진 트레이드오프) | 현재는 SSH 로 `docker stop rviz2`. 가로 출력에서 NORMAL 롤은 위 행의 geometry 충돌로 쓸 수 없다 — 앱 팀과 재조정 필요 |
-
-#### Step 2.0.4: 컨테이너 업데이트 (레지스트리에 새 이미지가 올라온 뒤)
-
-```bash
-oss-provision            # pull + 컨테이너 재생성 (--rosbridge 없이도 된다)
-oss-provision --status   # 실행 이미지 / 목록 상태 / 로그인 여부 확인
-```
-
-> ⚠️ **pull 만으로는 화면이 갱신되지 않는다** (보드 실측 2026-08-14).
-> `oss-integration.service` 는 `up -d --no-recreate` 이고 런처는 `--restart unless-stopped`
-> 컨테이너라, 새 이미지를 받아도 기존 컨테이너가 **구 이미지로 계속** 뜬다.
-> 그래서 `oss-provision` 이 pull 후 `hmi_launcher`·`oss-mmf-ext-agl` 을 제거하고 재생성한 뒤,
-> 실행 이미지가 목록의 태그와 일치하는지 90초까지 폴링해 보고한다.
-> 2026-08-14 이전 이미지라면 수동으로:
-> `docker rm -f hmi_launcher oss-mmf-ext-agl && systemctl restart oss-integration`
-
-#### Step 2.0.5: 공장 초기화 (프로비저닝 이전 상태로 되돌리기)
-
-```bash
-oss-provision --help                      # 옵션 전체 (사용법·환경변수·예시)
-oss-provision --factory-reset --dry-run   # 무엇이 바뀌는지 먼저 확인 (변경 없음)
-oss-provision --factory-reset             # 대화형 확인 후 실행
-oss-provision --factory-reset --yes --prune-dangling --purge-token   # 무인 + 완전 정리
-```
-
-**재플래싱이 필요 없다** — `oss-provision` 이 바꾼 것만 정확히 원복한다.
-
-| 대상 | 복원 결과 |
-|---|---|
-| 활성 서비스 목록 | 공장 기본(런처만) + `.bak-*` 정리 |
-| 런처 config | rosbridge URL → 베이크된 placeholder (cfg 사본까지, uid 1001) |
-| `domain.env` | 런처 Settings 가 바꾼 `DDS_DOMAIN_ID` / `ROS_DOMAIN_ID` → 공장값(둘 다 42) |
-| 컨테이너 | `hmi_launcher`·`oss-mmf-ext-agl`·`rviz2` 제거 후 재기동 |
-| 이미지 | `:latest` → 베이크 `:provision` 재태깅, 스냅샷 태그(`develop-*-arm64`)·모니터 앱 이미지 제거 |
-| 레지스트리 로그인 | 로그아웃 (`--purge-token` 이면 `/etc/oss/registry-token` 도 삭제) |
-
-건드리지 않는 것: rootfs, `/opt/nv-gl` 스테이징(부팅 때 재생성), 로그, 네트워크 설정.
-초기화 후에는 Step 2.0.2 (토큰 배치 → `oss-provision --rosbridge <IP>`) 를 그대로 반복한다.
-
-#### Step 2.0.6: k3s 노드 역할 설정 (OTA 클러스터에 합류할 때)
+#### Step 2.0.2: k3s 노드 역할 설정 (OTA 클러스터에 합류할 때)
 
 이미지에는 k3s 바이너리(`v1.28.7+k3s1` 고정)와 **server/agent 유닛이 모두** 들어 있고
 **둘 다 비활성(disabled)** 으로 출하된다 — 이미지는 역할 중립이다. 부팅만으로는 k3s 가
@@ -232,16 +72,26 @@ oss-provision --factory-reset --yes --prune-dangling --purge-token   # 무인 + 
 > 🔒 **join 토큰과 server 주소는 이미지에 넣지 않는다.** 유출 시 회수가 불가능하고 모든 보드가
 > 같은 토큰을 갖게 된다. 아래처럼 보드에서 주입한다.
 
-```bash
-# ① agent 로 합류시킬 때 (예: 81)
-cat > /etc/systemd/system/k3s-agent.service.env <<'ENV'
-K3S_URL=https://172.16.10.151:6443
-K3S_TOKEN=<server 의 /var/lib/rancher/k3s/server/node-token 값>
-ENV
-chmod 600 /etc/systemd/system/k3s-agent.service.env
-systemctl enable --now k3s-agent
+> ⭐ **AGL HMI 보드를 agent 로 붙일 때는 `oss-provision --k3s-agent <server-IP>` 를 쓴다** (v0.3.0 이미지부터).
+> 조인 토큰을 `/etc/oss/k3s-token`(0600) 에 두고 실행하면 MMF 번들의 `oss-vehicle-setup.sh` 로
+> 아래 ① 과 같은 설정(+ KillMode drop-in)을 해 준다. 토큰 배치·재플래싱 후 재조인 주의사항은
+> `oss_hmi_app/docs/board/flashing-setup.md` **3-1절**. 아래 ① 은 그 옵션이 없는 이전 이미지·수동 절차다.
 
-# ② server 로 쓸 때 (예: 151)
+```bash
+# ① agent 로 합류시킬 때 (예: HMI 보드) — 수동 절차
+# 조인 정보는 /etc/rancher/k3s/config.yaml 에 쓴다 — k3s 본체가 직접 읽으므로 유닛 패키징과 무관하다.
+# ⚠️ get.k3s.io 식 /etc/systemd/system/k3s-agent.service.env 는 **이 Yocto 이미지에선 읽히지 않는다**
+#    (유닛에 EnvironmentFile= 이 없다 → "--token is required" 로 재시작 루프).
+mkdir -p /etc/rancher/k3s
+tee /etc/rancher/k3s/config.yaml >/dev/null <<'YAML'
+server: https://<SERVER_IP>:6443
+token: <server 의 /var/lib/rancher/k3s/server/node-token 값>
+YAML
+chmod 600 /etc/rancher/k3s/config.yaml
+systemctl enable --now k3s-agent
+# 여러 보드는 scripts/k3s-node-setup.sh 로 (kubernetes-k3s-guide.md §2-0) — 토큰을 손으로 옮기지 않는다
+
+# ② server 로 쓸 때 (예: 컴퓨트 보드)
 systemctl enable --now k3s          # 필요시 --disable traefik --disable servicelb 는 config.yaml 로
 
 # 검증
@@ -250,20 +100,15 @@ systemctl is-enabled k3s k3s-agent  # 역할에 맞는 하나만 enabled
 ssh <server> 'kubectl get nodes'    # 노드가 Ready 로 보이면 합류 완료
 ```
 
-> ⚠️ **버전은 이미지 단독으로 올리지 않는다.** server(151)와 스큐가 생기면 합류가 깨진다 —
+> ⚠️ **버전은 이미지 단독으로 올리지 않는다.** server 보드와 스큐가 생기면 합류가 깨진다 —
 > 올릴 때는 양쪽을 함께 올린다.
 
 #### 이후 운영
 
-| 작업 | 명령 |
-|---|---|
-| 컨테이너 이미지 갱신 | `oss-provision --pull-only` |
-| **rosbridge(MMF) 주소 변경** | `oss-provision --rosbridge <새IP>` — 이미지 재빌드 불필요 |
-| 현재 설정 확인 | `oss-provision --status` (활성 목록 · 런처 태그 · rosbridge URL · 베이크 이미지) |
-| **레지스트리 토큰 교체** | `/etc/oss/registry-token` 갱신(0600) → 다음 `oss-provision` 부터 적용 |
-| 런처 태그 변경 | `/opt/adsw/config/agl-service-list.yaml` 의 `image:` 수정 → `systemctl restart oss-integration` |
-| DDS 도메인 변경 | `/opt/mmf/config/domain.env` 수정 → `systemctl restart oss-integration` (⚠️ `docker restart` 로는 반영 안 됨 — 재생성 필요) |
-| 수동 기동/중지 | `systemctl start|stop oss-integration` |
+보드 운영 명령(이미지 갱신 · rosbridge 주소 변경 · 토큰 교체 · 런처 태그 변경 · 수동 기동/중지)은
+`oss_hmi_app/docs/board/flashing-setup.md` **7절** 표를 본다.
+DDS/ROS 도메인 변경은 런처 Settings 에서 값만 바꾸면 각 보드가 컨테이너를 자동 재생성한다 —
+[dds-ros-domain-guide.md](dds-ros-domain-guide.md).
 
 ---
 
@@ -298,10 +143,71 @@ docker compose --env-file docker/compose/.env.integration -f docker/compose/dock
 
 2세부 HW에서는 MMF Core, ROS2 Extension 및 Security 서비스들을 기동합니다. (Autoware 서비스는 런타임 수동/HMI 제어를 위해 이미지 다운로드만 해두고 아직 기동하지 않음)
 
+#### Step 2.2.0: 호스트 설정 디렉토리 준비 (최초 1회)
+
+컨테이너가 보드 호스트에서 읽는 설정은 두 디렉토리뿐이다. **둘 다 없어도 컨테이너는 이미지 기본값으로
+기동한다** — 아래는 보드별 값이 필요할 때의 준비다.
+
+> [!NOTE]
+> ext-ros2 는 기동할 때 `install-host-dirs.sh` 로 아래 디렉토리를 **없는 것만** 맞춘다(docker.sock 경유, 실패는 무시).
+> docker 가 root 소유 빈 디렉토리를 만든 경우에도 그대로 동작한다.
+>
+> | 대상 | 자동으로 하는 일 |
+> |---|---|
+> | `SAVED_REGISTRY_BACKUP`(`/opt/mmf/adsw`) | root 소유면 uid 1000 으로 바꾸고, `saved-service-list.yaml` 이 없으면 이미지 기본 목록을 넣는다 — `OSS_KUBECONFIG` 가 있는 k3s 보드는 `saved-service-list.k3s.yaml` |
+> | `/opt/mmf/config/domain.env`(도메인 override 를 붙인 보드) | 없으면 **지금 컨테이너의 도메인 값**으로 만든다(재생성 유발 없음) |
+> | `/var/lib/oss-workload` | sticky `1777` 로 맞춘다 |
+>
+> 그래서 아래 1)·2) 의 `sudo` 준비는 **보드 고유 목록·도메인을 미리 넣을 때만** 필요하다. 이미 있는 파일은 건드리지 않는다.
+> 손으로 남는 것: 보드용으로 고친 목록(예: 옛 `~/oss`)·k3s 보드의 `adsw-observer.kubeconfig`·VISS 인증서.
+
+| 호스트 경로 | 컨테이너 경로 | 내용 | 안 붙일 때 |
+|---|---|---|---|
+| `/opt/mmf/config` (`MMF_DOMAIN_DIR`) — **`docker-compose-domain-host.override.yaml` 을 더할 때만 붙는다** | ext-ros2 `/mmf-config-host` | `domain.env` — DDS/ROS 도메인, 워크로드 모드 | 이미지 안의 `/mmf-config-host/domain.env`(42/42) 사용. Settings 변경은 그 컨테이너에만 남고 호스트 자동 반영(`oss-domain-apply`)은 없다 |
+| `/opt/mmf/adsw` (`SAVED_REGISTRY_BACKUP`) | ext-ros2 `/config` | `saved-service-list.yaml`, (k3s 보드) `adsw-observer.kubeconfig` | 이미지의 기본 서비스 목록(`/oss/bin/config`) 사용 |
+| `/opt/mmf/viss/security` (`VISS_SECURITY_DIR`) — **`docker-compose-viss-tls.override.yaml` 을 더할 때만 붙는다** | core `/oss/bin/config/security` (ro) | VISS TLS `cert.pem`, `key.pem` | VISS 가 인증서 없이 뜬다 — gRPC(5443)만, HTTPS(7443)/WSS(7444) 없음 |
+
+```bash
+# 1) 도메인 파일 — 도메인을 바꿔서 유지할 보드만(기본 42 그대로면 건너뛴다). 없으면 ext-ros2 가 만든다.
+#    root 소유 그대로 둔다. 컨테이너는 docker.sock 헬퍼로 쓴다(applied(docker)).
+#    compose 에 -f docker/compose/docker-compose-domain-host.override.yaml 을 더해야 붙는다.
+sudo mkdir -p /opt/mmf/config
+sudo install -m 644 docker/compose/domain.env.example /opt/mmf/config/domain.env
+
+# 2) 서비스 목록 디렉토리 — adsw_manager(uid 1000)가 목록을 다시 저장하므로 1000 소유여야 한다.
+#    없으면 ext-ros2 가 1000 소유로 만들고 기본 목록을 넣는다 — 보드 고유 목록을 쓸 때만 아래를 한다.
+#    홈 디렉토리 통째(예: ~/oss)를 붙이지 않는다: .env 의 토큰·compose 파일까지 컨테이너에 노출된다.
+sudo install -d -o 1000 -g 1000 /opt/mmf/adsw
+cp <보드용 saved-service-list.yaml> /opt/mmf/adsw/saved-service-list.yaml
+cp <adsw-observer.kubeconfig> /opt/mmf/adsw/            # k3s 보드만, chmod 600
+
+# 3) VISS TLS 인증서 — HTTPS/WSS 를 쓰는 보드만. 개인키라 저장소·이미지에 없다(gen-dev-cert.sh 또는 정식 인증서).
+#    compose 에 -f docker/compose/docker-compose-viss-tls.override.yaml 을 더해야 붙는다.
+sudo install -d -o 1000 -g 1000 -m 700 /opt/mmf/viss/security
+sudo install -o 1000 -g 1000 -m 644 cert.pem /opt/mmf/viss/security/
+sudo install -o 1000 -g 1000 -m 600 key.pem  /opt/mmf/viss/security/
+
+# 4) env 파일(.env.integration)
+#    SAVED_REGISTRY_BACKUP=/opt/mmf/adsw
+#    VISS_PROVIDER_GRPC_ADDRESS=<프로바이더-IP>:50052   # CARLA 브릿지 등 프로바이더가 다를 때만
+```
+
+- core 설정 폴더(`/oss/bin/config`)는 **마운트로 덮지 않는다.** 폴더째 덮으면 이미지의 다른 설정
+  (`diagnostic_policy.yaml` 등) 갱신이 가려진다. 프로바이더 주소는 `VISS_PROVIDER_GRPC_ADDRESS` 로 준다.
+- ext-ros2 는 첫 기동 때 `oss-domain-apply` 와 systemd 유닛을 호스트에 설치하지만 유닛은 다음 재부팅부터
+  켜진다. 바로 켜려면 `sudo systemctl daemon-reload && sudo systemctl enable --now oss-domain-apply.path`.
+- 확인:
+  ```bash
+  docker logs oss-mmf-ext-ros2 2>&1 | grep select-domain-file   # 마운트된 호스트 도메인 파일 사용 (오버라이드 없으면 "이미지 기본")
+  docker exec oss-mmf-ext-ros2 printenv MMF_DOMAIN_ENV_FILE SAVED_REGISTRY_BACKUP
+  systemctl status oss-domain-apply.path                         # active (waiting)
+  ```
+
 ```bash
 # 2세부 HW에서 실행
 docker compose --env-file docker/compose/.env.integration -f docker/compose/docker-compose-integration.yaml up -d \
   mmf-core mmf-ext-ros2 security_processor attack_env security_monitor
+# 호스트 domain.env 를 쓰는 보드: -f docker/compose/docker-compose-domain-host.override.yaml 을 더한다
 ```
 
 #### [터미널 실행 결과 첨부 양식]
@@ -330,6 +236,67 @@ c153f39fffcf   ghcr.io/oss-test-group/oss-ids/security_monitor:v0.1.0     "/entr
 f079e210a5c1   ghcr.io/oss-test-group/oss-ids/attack_env:v0.1.0           "/entrypoint.sh"       2 minutes ago   Up 2 minutes             attack_env
 ```
 
+> [!NOTE]
+> `docker/run-mmf.sh` 는 개발 PC 용 보조 수단이다. 통합 환경의 2세부 HW 는 **위 compose 로** 띄운다 —
+> 도메인이 바뀔 때 `oss-domain-apply` 가 같은 compose 로 재생성하므로, 손으로 띄운 것과 재생성한 것이
+> 달라지지 않는다.
+
+#### Step 2.2a: Autoware 를 k3s(ArgoCD OTA)로 돌리는 2세부 HW (예: 151 AADP)
+
+차량 클러스터의 server 이고 Autoware 3종을 **k3s Pod 로** 돌리는 보드는 위 명령에 세 가지가 더 필요하다.
+Autoware 는 compose 로 띄우지 않는다(ArgoCD 가 Pod 로 배치하고, adsw_manager 가 k3s 가 없을 때만 docker 로 대신 띄운다).
+
+1. **GPU 예약 제거** — nvidia device driver 가 없는 보드(`docker info` 의 Runtimes = runc 뿐)는
+   `docker-compose-ros2-board.override.yaml` 을 함께 지정한다. 없으면
+   `could not select device driver "nvidia"` 로 컨테이너 생성이 거부된다.
+2. **env 파일** — `.env.integration` 의 주석 처리된 k3s 항목을 채운다. 보드에서는 compose 파일 둘과 같은
+   디렉토리에 두고 `.env` 를 `.env.integration` 심링크로 만든다(`oss-domain-apply` 는 `--env-file` 없이 `.env` 를 읽는다).
+
+   | 키 | 예시 값 | 의미 |
+   |---|---|---|
+   | `SAVED_REGISTRY_BACKUP` | `/opt/mmf/adsw` | 서비스 목록·kubeconfig 전용 디렉토리 (→ 컨테이너 `/config`, Step 2.2.0) |
+   | `OSS_KUBECONFIG` | `/config/adsw-observer.kubeconfig` | k3s 상태를 읽는 kubeconfig (컨테이너 안 경로) |
+   | `OSS_WORKLOAD_MODE` | (비움) | 보드 기본 모드 — 비우면 서비스 목록 항목의 `workload_mode` |
+   | `OTAM_SERVER_URL` / `OTAM_SERVER_TOKEN` | `https://<OTA 서버 주소>` / (보드에만) | core 의 OTA(ArgoCD) 접속. **토큰은 저장소에 커밋하지 않는다.**<br>TLS 인증서 검증 비활성화: `OTAM_SERVER_TLS_VERIFY=0` (자체 서명 인증서 테스트 서버 전용 — 운영 환경 사용 금지). URL·토큰은 HMI 런처 Settings 에서 런타임 변경 가능하지만 core 컨테이너 재생성 시 초기화된다 — 영속화는 env 파일 값이 정본. `https://` 주소만 허용. |
+   | `CORE_IMG` / `EXTROS2_IMG` | (필요 시) | 이미지 고정. 비우면 `:latest` |
+3. **서비스 목록** — `SAVED_REGISTRY_BACKUP/saved-service-list.yaml` 은 `service/extension/ros2/adsw_manager/config/saved-service-list.k3s.yaml` 기준
+   (Autoware 3종이 `docker_fallback` + `workload_mode: k3s`).
+
+```bash
+# 컴퓨트 보드(ROS2)에서 — compose 파일과 .env.integration 이 있는 디렉토리로 이동
+cd <compose 디렉토리>          # compose 파일을 배치한 디렉토리 (예: ~/oss)
+ln -sfn .env.integration .env  # oss-domain-apply 가 --env-file 없이 .env 를 읽으므로
+
+# 도메인 호스트 오버라이드(`docker-compose-domain-host.override.yaml`)를 함께 지정한다.
+# 이 파일이 있어야 호스트 /opt/mmf/config/domain.env 가 마운트되고 domain_agent 가 쓸 수 있다.
+# (Step 2.2.0에서 /opt/mmf/config/domain.env 를 먼저 준비해야 한다.)
+docker compose \
+  --env-file .env.integration \
+  --env-file /opt/mmf/config/domain.env \
+  -f docker-compose-integration.yaml \
+  -f docker-compose-ros2-board.override.yaml \
+  -f docker-compose-domain-host.override.yaml \
+  up -d mmf-core mmf-ext-ros2
+```
+
+`--env-file /opt/mmf/config/domain.env` 를 뒤에 두는 이유: 런처 Settings 가 바꾼 도메인이 `.env.integration` 의
+`ROS_DOMAIN_ID` 보다 이겨야 한다(뒤의 env 파일이 이긴다). 이 파일은 Step 2.2.0 에서 준비하거나
+`docker-compose-domain-host.override.yaml` 과 함께 ext-ros2 를 첫 기동할 때 `install-host-dirs.sh` 가 자동 생성한다. 확인:
+
+```bash
+docker exec oss-mmf-ext-ros2 printenv KUBECONFIG OSS_WORKLOAD_MODE   # /config/adsw-observer.kubeconfig, (빈 값)
+docker exec oss-mmf-ext-ros2 ls /var/lib/oss-workload /mmf-config-host # 잠금 파일들 · domain.env
+kubectl -n adsw get pods                                                # Autoware 3종 Running
+```
+
+> [!TIP]
+> **워크로드 실행 모드(k3s | docker)는 런처 Settings → "Workload Mode" 에서 바꾼다.** 런처가 이 보드와
+> 차량 컴퓨트(domain_agent 경유)의 `/opt/mmf/config/domain.env` 에 `OSS_WORKLOAD_MODE` 를 쓰고, 각 보드의 adsw_manager 가 매 주기
+> 읽어 **컨테이너 재생성 없이** 넘겨받는다(돌던 Pod 는 guard 가 내리고 docker 가 이어받는다, 반대도 같다).
+> 우선순위: `domain.env`(Settings) > `OSS_WORKLOAD_MODE`(env 파일) > 서비스 목록 `workload_mode` > docker.
+> 모드만 바뀌면 `oss-domain-apply.path` 가 발화해도 도메인이 그대로라 재생성을 건너뛴다.
+> 상세: [kubernetes-k3s-guide.md](kubernetes-k3s-guide.md) §8-3.
+
 ---
 
 ### Step 2.3: Orin 보드 (또는 x86_64 대체 환경) AGL 및 HMI 기동
@@ -351,9 +318,23 @@ mkdir -p /opt/mmf/config /opt/mmf/hmi_launcher_cfg 2>/dev/null \
 #    누락 시 "cannot open display: Authorization required" 오류로 런처가 크래시합니다.
 xhost +local:
 
-# 3) 기동 (base compose 그대로 사용)
-docker compose -f docker/compose/docker-compose-integration.yaml up -d mmf-ext-agl
+# 3) 기동
+#    NVIDIA GPU 가 없는 x86 PC: docker-compose-nogpu.override.yaml 을 더한다 (v0.3.0부터 mmf-ext-agl 도 지원).
+#    누락 시 "could not select device driver 'nvidia'" 오류로 컨테이너 생성이 거부된다.
+docker compose \
+  -f docker/compose/docker-compose-integration.yaml \
+  -f docker/compose/docker-compose-nogpu.override.yaml \
+  up -d mmf-ext-agl
+#    NVIDIA GPU 가 있는 PC 는 nogpu 오버라이드 없이 사용한다:
+#    docker compose -f docker/compose/docker-compose-integration.yaml up -d mmf-ext-agl
 ```
+
+> [!NOTE]
+> **DOCKER_GID**: 컨테이너가 `docker.sock` 에 접근하려면 DOCKER_GID 가 호스트의 docker 그룹 GID 와 일치해야 한다. 기본값은 999 이며, 다른 경우 `.env.integration` 또는 환경 변수로 지정한다.
+> ```bash
+> stat -c %g /var/run/docker.sock   # 현재 호스트의 docker.sock GID 확인
+> DOCKER_GID=$(stat -c %g /var/run/docker.sock) docker compose -f ... up -d mmf-ext-agl
+> ```
 
 > [!TIP]
 > `docker/run-ext-agl.sh` 스크립트를 사용할 경우 위 디렉토리 생성 및 `xhost +local:` 처리가 스크립트 내에 자동 포함되어 있습니다:
@@ -447,15 +428,15 @@ compose 의 `oss-adsw-rviz` 는 EVB 보드(x86 데스크탑)용 Autoware 파티�
 #### [터미널 실행 결과 및 스크린샷 첨부 양식]
 ```text
 [+] up 15/15
- ✔ Image registry.obigo.com/oss/oss-mmf-ext-agl:latest Pulled    17.4s
+ ✔ Image registry.obigo.com/oss/oss-mmf-ext-agl:v0.3.0 Pulled    17.4s
  ✔ Container oss-mmf-ext-agl                           Started     0.2s
 ```
 
 수초 후 `docker ps` 실행 시 아래와 같이 hmi_launcher가 기동됨을 확인.
 ```text
-CONTAINER ID   IMAGE                                            COMMAND                   CREATED         STATUS         NAMES
-7d1698495106   registry.obigo.com/oss/oss-hmi-launcher:latest   "/app/entrypoint"         3 minutes ago   Up 3 minutes   hmi_launcher
-41e4fcf91a60   registry.obigo.com/oss/oss-mmf-ext-agl:latest    "/bin/bash -c 'if [ …"   3 minutes ago   Up 3 minutes   oss-mmf-ext-agl
+CONTAINER ID   IMAGE                                             COMMAND                   CREATED         STATUS         NAMES
+7d1698495106   registry.obigo.com/oss/oss-hmi-launcher:latest    "/app/entrypoint"         3 minutes ago   Up 3 minutes   hmi_launcher
+41e4fcf91a60   registry.obigo.com/oss/oss-mmf-ext-agl:v0.3.0    "/bin/bash -c 'if [ …"   3 minutes ago   Up 3 minutes   oss-mmf-ext-agl
 ```
 ![alt text](image.png)
 ---
@@ -533,7 +514,7 @@ CONTAINER ID   IMAGE     COMMAND   CREATED   STATUS   PORTS   NAMES
 3. 팝업 메시지 내용 및 확인 버튼 클릭 시 정상 닫힘 동작을 확인합니다.
 
 #### [스크린샷 첨부 양식]
-![HMI 진단 화면 침입 감지 팝업 화면](file:///home/zeus/source/oss_hmi_app/docs/images/test-hmi-diagnostics-ids-popup.png)
+<!-- 스크린샷: HMI 진단 화면 침입 감지 팝업 화면 -->
 
 - [ ] **체크사항 3.1**: 진단 화면 이동 시 침입 감지 팝업이 지연 없이 **1회만** 표출되는가? (중복/무한 팝업 방지 확인)
 - [ ] **체크사항 3.2**: 팝업창 닫기/확인 버튼 클릭 시 정상적으로 닫히고 진단 데이터 표출 화면으로 돌아가는가?
@@ -546,14 +527,17 @@ CONTAINER ID   IMAGE     COMMAND   CREATED   STATUS   PORTS   NAMES
 
 1. **EVB 보드 (Ubuntu Desktop)** 환경에서 Compose를 사용하여 RViz 서비스(`oss-adsw-rviz`)를 기동합니다:
    ```bash
-   # EVB 보드 터미널에서 실행. sudo 권한 필요.
-   sudo docker compose -f docker/compose/docker-compose-integration.yaml up -d oss-adsw-rviz
+   # EVB 보드 터미널에서 실행.
+   # sudo docker compose 는 DISPLAY 환경 변수를 잃을 수 있다 — RViz GUI 를 띄울 때는
+   # sudo -E 또는 DISPLAY 를 명시적으로 넘겨야 한다:
+   DISPLAY=$DISPLAY sudo -E docker compose \
+     -f docker/compose/docker-compose-integration.yaml up -d oss-adsw-rviz
    ```
 2. RViz 화면에서 차량의 시작/목표 위치를 지정하여 주행 시뮬레이션을 구동합니다.
 3. 차량이 목표 위치까지 정상적으로 자율 주행되는지 점검합니다:
 
 #### [HMI 주행 데이터 연동 스크린샷 첨부 양식]
-![Orin HMI 자율주행 데이터 실시간 수신 화면](file:///home/zeus/source/oss_hmi_app/docs/images/test-hmi-driving-data-sync.png)
+<!-- 스크린샷: Orin HMI 자율주행 데이터 실시간 수신 화면 -->
 
 - [ ] **체크사항 4.1**: EVB 보드에서 `oss-adsw-rviz` 서비스 실행 시 RViz2 환경이 정상 오픈되는가?
 - [ ] **체크사항 4.2**: RViz 주행 시뮬레이션시 주행 궤적이 정상적으로 계산이 되고, 자율 주행이 목표 위치까지 수행되는가?

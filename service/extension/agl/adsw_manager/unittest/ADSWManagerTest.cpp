@@ -295,3 +295,167 @@ TEST_F(ADSWManagerTestFixture, StopService_CallsStopMonitoring) {
     EXPECT_CALL(*mock_monitor, StopMonitoring()).Times(1);
     EXPECT_TRUE(manager.StopService());
 }
+
+// ============================================================================
+// ConfirmUpdateServiceList / Process — 상태 기계와 재발행 주기
+// ============================================================================
+//
+// 두 함수 모두 호출하는 테스트가 없어 ADSWManager.cpp 의 펑션 커버리지가
+// 5/8(62.5%), 라인이 72.4% 에 묶여 있었다. 미커버 21줄 중 19줄이 이 둘이다.
+//
+// 상태 전이 규칙(코드가 정본):
+//   ADSW_STARTED  + UpdateServiceList 확인 수신 → ADSW_RUNNING
+//   ADSW_STARTED  + 3초 경과  → PublishAppList 재시도 (아직 확인 못 받음)
+//   ADSW_RUNNING  + 10초 경과 → PublishAppList 재동기화
+// 주기가 다른 이유: STARTED 는 "응답을 기다리는 중"이라 촘촘히, RUNNING 은
+// 정상 운영 중이라 느슨하게 재동기화한다.
+
+namespace {
+
+// Process() 판정이 last_publish_time_ 기준 경과시간이므로 과거로 밀어 준다.
+void BackdateLastPublish(ADSWManager& m, std::chrono::seconds ago) {
+    m.last_publish_time_ = std::chrono::steady_clock::now() - ago;
+}
+
+}  // namespace
+
+// ----------------------------- ConfirmUpdateServiceList -----------------------------
+
+TEST_F(ADSWManagerTestFixture, ConfirmUpdateServiceList_FromStarted_MovesToRunning) {
+    ADSWManager manager(participant, mock_registry, mock_app_controller,
+        mock_controller, mock_ddsmanager, mock_transmitter, mock_monitor);
+
+    manager.state_ = AdswState::ADSW_STARTED;
+    BackdateLastPublish(manager, std::chrono::seconds(30));
+    const auto before = manager.last_publish_time_;
+
+    manager.ConfirmUpdateServiceList();
+
+    EXPECT_EQ(AdswState::ADSW_RUNNING, manager.state_);
+    EXPECT_GT(manager.last_publish_time_, before) << "확인 시점으로 타이머가 갱신돼야 한다";
+}
+
+// STARTED 가 아닌 상태에서 온 확인은 무시한다(상태를 되돌리지 않는다).
+TEST_F(ADSWManagerTestFixture, ConfirmUpdateServiceList_FromOtherStates_NoTransition) {
+    for (auto s : {AdswState::ADSW_INIT, AdswState::ADSW_RUNNING, AdswState::ADSW_TERMINATE}) {
+        ADSWManager manager(participant, mock_registry, mock_app_controller,
+            mock_controller, mock_ddsmanager, mock_transmitter, mock_monitor);
+
+        manager.state_ = s;
+        manager.ConfirmUpdateServiceList();
+
+        EXPECT_EQ(s, manager.state_);
+    }
+}
+
+// ----------------------------- Process: ADSW_STARTED -----------------------------
+
+TEST_F(ADSWManagerTestFixture, Process_Started_AfterThreeSeconds_Republishes) {
+    ADSWManager manager(participant, mock_registry, mock_app_controller,
+        mock_controller, mock_ddsmanager, mock_transmitter, mock_monitor);
+
+    EXPECT_CALL(*mock_transmitter, PublishAppList()).Times(1);
+
+    manager.state_ = AdswState::ADSW_STARTED;
+    BackdateLastPublish(manager, std::chrono::seconds(5));
+    const auto before = manager.last_publish_time_;
+
+    manager.Process();
+
+    EXPECT_GT(manager.last_publish_time_, before);
+    EXPECT_EQ(AdswState::ADSW_STARTED, manager.state_) << "재발행이 상태를 바꾸지는 않는다";
+}
+
+TEST_F(ADSWManagerTestFixture, Process_Started_WithinThreeSeconds_DoesNotRepublish) {
+    ADSWManager manager(participant, mock_registry, mock_app_controller,
+        mock_controller, mock_ddsmanager, mock_transmitter, mock_monitor);
+
+    EXPECT_CALL(*mock_transmitter, PublishAppList()).Times(0);
+
+    manager.state_ = AdswState::ADSW_STARTED;
+    BackdateLastPublish(manager, std::chrono::seconds(1));
+    const auto before = manager.last_publish_time_;
+
+    manager.Process();
+
+    EXPECT_EQ(before, manager.last_publish_time_);
+}
+
+// ----------------------------- Process: ADSW_RUNNING -----------------------------
+
+TEST_F(ADSWManagerTestFixture, Process_Running_AfterTenSeconds_Resyncs) {
+    ADSWManager manager(participant, mock_registry, mock_app_controller,
+        mock_controller, mock_ddsmanager, mock_transmitter, mock_monitor);
+
+    EXPECT_CALL(*mock_transmitter, PublishAppList()).Times(1);
+
+    manager.state_ = AdswState::ADSW_RUNNING;
+    BackdateLastPublish(manager, std::chrono::seconds(15));
+    const auto before = manager.last_publish_time_;
+
+    manager.Process();
+
+    EXPECT_GT(manager.last_publish_time_, before);
+}
+
+// RUNNING 의 주기는 10초다 — STARTED 기준(3초)을 넘겼어도 아직 발행하지 않는다.
+TEST_F(ADSWManagerTestFixture, Process_Running_WithinTenSeconds_DoesNotResync) {
+    ADSWManager manager(participant, mock_registry, mock_app_controller,
+        mock_controller, mock_ddsmanager, mock_transmitter, mock_monitor);
+
+    EXPECT_CALL(*mock_transmitter, PublishAppList()).Times(0);
+
+    manager.state_ = AdswState::ADSW_RUNNING;
+    BackdateLastPublish(manager, std::chrono::seconds(5));
+    const auto before = manager.last_publish_time_;
+
+    manager.Process();
+
+    EXPECT_EQ(before, manager.last_publish_time_);
+}
+
+// ----------------------------- Process: 그 외 상태 -----------------------------
+
+TEST_F(ADSWManagerTestFixture, Process_InitOrTerminate_DoesNothing) {
+    for (auto s : {AdswState::ADSW_INIT, AdswState::ADSW_TERMINATE}) {
+        ADSWManager manager(participant, mock_registry, mock_app_controller,
+            mock_controller, mock_ddsmanager, mock_transmitter, mock_monitor);
+
+        EXPECT_CALL(*mock_transmitter, PublishAppList()).Times(0);
+
+        manager.state_ = s;
+        BackdateLastPublish(manager, std::chrono::seconds(60));
+        const auto before = manager.last_publish_time_;
+
+        manager.Process();
+
+        EXPECT_EQ(before, manager.last_publish_time_);
+        EXPECT_EQ(s, manager.state_);
+        ::testing::Mock::VerifyAndClearExpectations(mock_transmitter.get());
+    }
+}
+
+// ----------------------------- Initialize 가 심는 콜백 -----------------------------
+//
+// Initialize() 는 transmitter 에 "UpdateServiceList 확인" 콜백을 등록한다.
+// 그 람다(ADSWManager.cpp 56-58행)가 미커버였다 — 등록만 되고 호출된 적이 없다.
+// 여기서는 등록된 콜백을 직접 불러 ConfirmUpdateServiceList 로 이어지는지 본다.
+TEST_F(ADSWManagerTestFixture, Initialize_RegistersConfirmCallback_RoutesToStateTransition) {
+    ADSWManager manager(participant, mock_registry, mock_app_controller,
+        mock_controller, mock_ddsmanager, mock_transmitter, mock_monitor);
+
+    ON_CALL(*mock_registry,    Initialize(_)).WillByDefault(Return(true));
+    ON_CALL(*mock_controller,  Initialize()).WillByDefault(Return(true));
+    ON_CALL(*mock_transmitter, Initialize(_)).WillByDefault(Return(true));
+    ON_CALL(*mock_monitor,     Initialize(_, _, _, _)).WillByDefault(Return(true));
+
+    ASSERT_TRUE(manager.Initialize());
+
+    // SetOnUpdateListConfirm 은 가상이 아니라 실물이 돈다 — 콜백이 실제로 저장된다.
+    ASSERT_TRUE(static_cast<bool>(mock_transmitter->on_update_list_confirm_));
+
+    manager.state_ = AdswState::ADSW_STARTED;
+    mock_transmitter->on_update_list_confirm_();
+
+    EXPECT_EQ(AdswState::ADSW_RUNNING, manager.state_);
+}

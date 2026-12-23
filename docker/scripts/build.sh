@@ -166,7 +166,15 @@ do_build_cmd() {
 	set -e
 
 	build_ext="FALSE"
-	if [ "${1}" == "ext" ]; then build_ext="TRUE"; fi
+	build_sils="${BUILD_SILS}"
+	if [ "${1}" == "ext" ]; then
+		build_ext="TRUE"
+		# ROS2 플랫폼 빌드 시에는 core 단계에서 이미 SiLS vECU를 빌드·설치하므로
+		# extension/ros2 산출물 트리에 중복 빌드·설치되지 않도록 비활성화한다.
+		if [ "${EXTENSION_PLATFORM}" == "ROS2" ]; then
+			build_sils="FALSE"
+		fi
+	fi
 
 	echo ${WORKDIR}
 	cd ${WORKDIR}	
@@ -179,8 +187,7 @@ do_build_cmd() {
 
 	cmake_args=(
 		-DBUILD_UNITTEST=${BUILD_UNITTEST}
-		-DBUILD_SILS=${BUILD_SILS}
-		-DSILS_ENABLE_FMU=${SILS_ENABLE_FMU:-FALSE}
+		-DBUILD_SILS=${build_sils}
 		-DBUILD_EXTENSION=${build_ext}
 		-DEXTENSION_PLATFORM=${EXTENSION_PLATFORM}
 		-DCMAKE_EXPORT_COMPILE_COMMANDS=ON

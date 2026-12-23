@@ -65,6 +65,31 @@ TEST_F(ServiceTest, SetAndGetServiceState) {
     EXPECT_EQ(s.GetServiceState(), ServiceState::RUNNING);
 }
 
+TEST_F(ServiceTest, StopRequestedDefaultsFalse) {
+    Service s;
+    EXPECT_FALSE(s.IsStopRequested());
+}
+
+TEST_F(ServiceTest, EnteringRunningClearsStopRequested) {
+    Service s;
+    s.SetServiceState(ServiceState::NOT_RUNNING);
+    s.SetStopRequested(true);
+    s.SetServiceState(ServiceState::RUNNING);
+    EXPECT_FALSE(s.IsStopRequested());
+}
+
+TEST_F(ServiceTest, StayingRunningKeepsStopRequested) {
+    // 정지 요청 직후 들어오는 RUNNING→RUNNING 재보고가 플래그를 지우면
+    // 곧바로 이어지는 NOT_RUNNING 에서 ALWAYS 가 다시 띄운다.
+    Service s;
+    s.SetServiceState(ServiceState::RUNNING);
+    s.SetStopRequested(true);
+    s.SetServiceState(ServiceState::RUNNING);
+    EXPECT_TRUE(s.IsStopRequested());
+    s.SetServiceState(ServiceState::NOT_RUNNING);
+    EXPECT_TRUE(s.IsStopRequested());
+}
+
 // Add more tests for Service as needed
 TEST_F(ServiceTest, ParameterizedConstructor) {
     Service s("TestService", ServiceType::NORMAL, RecoveryPolicy::ALWAYS, true, MwType::ROS2);
